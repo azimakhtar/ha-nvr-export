@@ -1,0 +1,48 @@
+name: NVR Export
+version: "1.1.5"
+slug: nvr_export
+description: Full-quality footage from your Wisenet NVR. Pick cameras and a time; get the original recording (every frame, not re-encoded) saved in Home Assistant, and optionally on your YouTube channel.
+url: https://github.com/azimakhtar/ha-nvr-export
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+# Lets automations, scripts and Assist ask for clips with hassio.addon_stdin.
+stdin: true
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:cctv
+panel_title: NVR Export
+# Notifications in Home Assistant, plus the network and time zone facts used by setup.
+homeassistant_api: true
+hassio_api: true
+# Clips are saved to /share/nvr_clips (Media browser → nvr_clips).
+map:
+  - type: share
+    read_only: false
+# Everything can be set up from the panel. These options are only for people who
+# prefer the Configuration tab (and for keep_days, notifications and YouTube privacy).
+options:
+  keep_days: 7
+  max_duration_minutes: 60
+  youtube_upload: true
+  youtube_privacy: private
+  youtube_playlist_id: ""
+  notify_service: ""
+  timezone: ""
+  camera_aliases: []
+schema:
+  keep_days: int(0,3650)
+  max_duration_minutes: int(1,240)
+  youtube_upload: bool
+  youtube_privacy: list(private|unlisted|public)
+  youtube_playlist_id: str?
+  notify_service: str?
+  timezone: str?
+  nvr_host: str?
+  nvr_username: str?
+  nvr_password: password?
+  camera_aliases:
+    - str

@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0e12">
+<title>NVR Export</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg:#0e1014; --panel:#15181e; --panel2:#1c2027; --line:#272c35; --line2:#323844; --fg:#e8eaed; --dim:#8a919c;
+    --accent:#4b8bf5; --accent-soft:#4b8bf51f; --ok:#3fb68b; --warn:#e3a93b; --bad:#e5604f;
+    --r:8px; --grad:var(--accent);
+  }
+  @media (prefers-color-scheme: light) {
+    :root { color-scheme: light;
+      --bg:#f4f5f7; --panel:#ffffff; --panel2:#f1f3f5; --line:#e1e4e8; --line2:#ffffff; --fg:#1d2127; --dim:#626a75;
+      --accent:#2f6fe0; --accent-soft:#2f6fe01f; --ok:#1f8f63; --warn:#b7791f; --bad:#cc3b2b; }
+    .seg .chip.sel { box-shadow:0 1px 3px #0002; }
+    .bar { background:#fffffff0 !important; }
+    .wfoot { background:#ffffffe6 !important; }
+    .tip { color:#7a5200 !important; }
+    .sheet { background:#0007 !important; }
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; background:var(--bg); color:var(--fg); }
+  body { font:14.5px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,Segoe UI,Roboto,sans-serif; padding-bottom:calc(120px + env(safe-area-inset-bottom)); }
+  main { max-width:1180px; margin:0 auto; padding:18px 16px; }
+  header { display:flex; align-items:center; gap:12px; margin:2px 0 18px; }
+  .logo { width:34px; height:34px; border-radius:6px; background:var(--accent); display:grid; place-items:center; }
+  .logo svg { width:22px; height:22px; }
+  header h1 { font-size:18px; margin:0; letter-spacing:-.2px; font-weight:650; }
+  header .sub { color:var(--dim); font-size:12.5px; }
+  header .ver { color:var(--dim); font-size:11px; font-weight:500; margin-left:4px; letter-spacing:0; }
+  @media (max-width: 520px) { header .sub { display:none; } }
+  .pill { margin-left:auto; display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--dim); background:var(--panel); border:1px solid var(--line); padding:5px 10px; border-radius:6px; white-space:nowrap; }
+  .dot { width:7px; height:7px; border-radius:50%; background:var(--dim); }
+  .dot.ok { background:var(--ok); box-shadow:0 0 8px var(--ok); } .dot.bad { background:var(--bad); }
+
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:var(--r); padding:16px 18px; margin-bottom:14px; }
+  .card h2 { font-size:14px; color:var(--fg); margin:0 0 14px; font-weight:600; display:flex; align-items:center; gap:8px; }
+  .card h2 .meta { color:var(--dim); font-weight:400; font-size:12.5px; }
+  .card h2 .grow { flex:1; }
+  .link { background:none; border:0; color:var(--accent); font:inherit; font-size:13px; cursor:pointer; padding:2px 4px; text-transform:none; letter-spacing:0; font-weight:500; }
+
+  /* When */
+  .when { display:grid; grid-template-columns:auto 1fr; gap:14px 22px; align-items:start; }
+  .when .seg { height:44px; } .when .seg .chip { display:flex; flex-direction:column; justify-content:center; } .when input.tm { height:44px; }
+  @media (max-width: 900px) { .when { grid-template-columns:minmax(0,1fr); gap:12px; } }
+  .f { min-width:0; }
+  .f > label { display:block; font-size:12px; color:var(--dim); margin-bottom:6px; font-weight:500; }
+  .seg { display:flex; background:var(--panel2); border:1px solid var(--line); border-radius:6px; padding:3px; gap:2px; }
+  .seg .chip { flex:1 1 auto; position:relative; border:0; background:transparent; color:var(--dim); border-radius:5px; padding:6px 10px; font:inherit; font-size:13px; font-weight:500; cursor:pointer; white-space:nowrap; text-align:center; transition:background .12s, color .12s; }
+  .seg .chip:hover { color:var(--fg); }
+  .seg .chip.sel { background:var(--line2); color:var(--fg); box-shadow:0 1px 2px #0006; }
+  .seg .cal input { position:absolute; inset:0; opacity:0; width:100%; height:100%; cursor:pointer; }
+  .seg .chip.day { line-height:1.15; padding-top:4px; padding-bottom:4px; }
+  .seg .chip.day b { display:block; font-weight:600; font-size:13px; }
+  .seg .chip.day small { display:block; font-size:10.5px; color:var(--dim); font-weight:500; }
+  .seg .chip.day.sel small { color:var(--accent); }
+  .seg .cal svg { width:14px; height:14px; vertical-align:-2px; }
+  @media (max-width: 900px) { .seg .chip { flex:1 1 0; min-width:0; padding:7px 2px; } .seg .cal { flex:0 0 auto; padding:7px 10px; } }
+  .range { display:flex; align-items:center; gap:8px; }
+  .range .arr { color:var(--dim); }
+  input[type=date], input[type=time], input[type=text], input[type=password] { font:inherit; color:var(--fg); background:var(--panel2); border:1px solid var(--line); border-radius:6px; padding:7px 10px; outline:none; min-height:36px; }
+  input::placeholder { color:var(--dim); opacity:.7; }
+  input:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
+  input.tm { font-size:15px; font-weight:600; font-variant-numeric:tabular-nums; flex:1; min-width:0; width:100%; }
+  @media (min-width: 901px) { input.tm { flex:0 0 112px; width:112px; } }
+  select.len { font:inherit; font-size:13px; color:var(--dim); background:transparent; border:1px solid var(--line); border-radius:6px; height:44px; padding:0 8px; cursor:pointer; flex:none; }
+  select.len:hover { color:var(--fg); }
+  .note { font-size:12.5px; color:var(--dim); }
+  .note:empty { display:none; }
+  .note.bad { color:var(--bad); }
+  #whenNote { grid-column:1/-1; margin-top:-4px; }
+
+  /* Cameras */
+  .cams { display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:14px; }
+  @media (max-width: 520px) { .cams { grid-template-columns:1fr; gap:12px; } }
+  .cam { position:relative; border-radius:6px; overflow:hidden; background:#000; color:#fff; cursor:pointer; outline:2px solid transparent; outline-offset:0; transition:outline-color .15s, transform .15s; user-select:none; }
+  .cam:active { transform:scale(.99); }
+  .cam.on { outline:2px solid var(--accent); }
+  .cam .pic { position:relative; aspect-ratio:16/9; background:#05070a; }
+  .cam img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block; transition:opacity .25s; }
+  .cam img.loading { opacity:.35; }
+  .cam .shade { position:absolute; inset:auto 0 0 0; height:62%; background:linear-gradient(to top, #000d, #0000); pointer-events:none; }
+  .cam .meta { position:absolute; left:12px; right:12px; bottom:10px; display:flex; align-items:flex-end; gap:10px; }
+  .cam .name { font-size:16px; font-weight:650; letter-spacing:-.2px; text-shadow:0 1px 6px #000; line-height:1.15; }
+  .cam .spec { font-size:11.5px; color:#cfd6df; opacity:.9; margin-top:2px; }
+  .cam .tick { margin-left:auto; width:28px; height:28px; border-radius:50%; border:2px solid #fff9; display:grid; place-items:center; flex:none; background:#0006; transition:.15s; }
+  .cam.on .tick { background:var(--grad); border-color:transparent; }
+  .cam .tick svg { width:16px; height:16px; opacity:0; } .cam.on .tick svg { opacity:1; }
+  .badge { color:#fff; position:absolute; top:10px; left:10px; font-size:10.5px; font-weight:600; letter-spacing:.3px; padding:3px 7px; border-radius:5px; background:#000a; backdrop-filter:blur(6px); display:flex; align-items:center; gap:5px; }
+  .badge.live::before { content:""; width:6px; height:6px; border-radius:50%; background:#e5604f; }
+  .badge.rec { background:#0d1a2ecc; color:#cfe0ff; border:1px solid #4b8bf566; }
+  .badge.miss { background:#2a0f0ccc; color:#ffb4a8; border:1px solid #e5604f66; }
+  .iconbtn { position:absolute; top:8px; width:30px; height:30px; border-radius:5px; border:0; background:#000a; backdrop-filter:blur(6px); color:#fff; display:grid; place-items:center; cursor:pointer; }
+  .iconbtn svg { width:16px; height:16px; }
+  .iconbtn.ren { right:8px; } .iconbtn.zoom { right:44px; }
+  .spin { position:absolute; top:12px; right:88px; width:18px; height:18px; border:2px solid #fff4; border-top-color:#fff; border-radius:50%; animation:sp .8s linear infinite; }
+  @keyframes sp { to { transform:rotate(360deg); } }
+
+  /* Action bar */
+  .bar { position:fixed; left:0; right:0; bottom:0; z-index:20; padding:10px 16px calc(10px + env(safe-area-inset-bottom)); background:#0e1014f0; backdrop-filter:blur(14px); border-top:1px solid var(--line); }
+  .bar .in { max-width:1180px; margin:0 auto; display:flex; align-items:center; gap:14px; }
+  .bar .sum { flex:1; min-width:0; }
+  .bar .sum b { display:block; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bar .sum span { color:var(--dim); font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; }
+  .tog { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--dim); cursor:pointer; white-space:nowrap; }
+  .tog input { display:none; }
+  .tog i { width:38px; height:22px; border-radius:999px; background:var(--line); position:relative; transition:.2s; flex:none; }
+  .tog i::after { content:""; position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:50%; background:#fff; transition:.2s; }
+  .tog input:checked + i { background:var(--accent); }
+  .tog input:checked + i::after { left:19px; }
+  .tog input:disabled + i { opacity:.4; }
+  .btn { font:inherit; font-weight:600; font-size:14.5px; border:0; border-radius:6px; padding:11px 20px; background:var(--accent); color:#fff; cursor:pointer; white-space:nowrap; }
+  .btn:hover:not(:disabled) { filter:brightness(1.08); }
+  .btn:disabled { opacity:.45; box-shadow:none; cursor:default; }
+  .btn.ghost { background:var(--panel2); border:1px solid var(--line); box-shadow:none; color:var(--fg); }
+  @media (max-width: 600px) {
+    .bar .in { flex-wrap:wrap; gap:10px; }
+    .bar .sum { flex-basis:100%; }
+    .bar .btn { flex:1; }
+  }
+
+  /* Sheet (confirm) */
+  .sheet { position:fixed; inset:0; z-index:40; background:#000b; display:none; align-items:flex-end; justify-content:center; }
+  .sheet.open { display:flex; }
+  .sheet .box { width:100%; max-width:1000px; max-height:92vh; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px 8px 0 0; padding:18px 18px calc(18px + env(safe-area-inset-bottom)); animation:up .22s ease-out; }
+  @media (min-width: 760px) { .sheet { align-items:center; } .sheet .box { border-radius:8px; } }
+  @keyframes up { from { transform:translateY(30px); opacity:0; } }
+  .sheet h3 { margin:0 0 4px; font-size:18px; }
+  .pv { margin:14px 0 18px; }
+  .pv .t { font-weight:650; margin-bottom:8px; }
+  .pv .note { margin:-4px 0 8px; }
+  .job .th .spin { position:static; margin:0; border-color:var(--line); border-top-color:var(--accent); }
+  .pv .spin { top:50%; left:50%; right:auto; margin:-9px 0 0 -9px; }
+  .pv figure { margin:0; position:relative; border-radius:8px; overflow:hidden; background:#05070a; aspect-ratio:16/9; }
+  .pv img { width:100%; height:100%; object-fit:contain; display:block; }
+  .pv figcaption { color:#fff; position:absolute; top:8px; left:8px; font-size:11.5px; font-weight:700; padding:3px 8px; border-radius:5px; background:#000b; }
+  .pv .missing { position:absolute; inset:0; display:grid; place-items:center; color:var(--bad); font-size:13px; text-align:center; padding:10px; }
+  .actions { display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap; position:sticky; bottom:calc(-18px - env(safe-area-inset-bottom)); background:var(--panel); padding:12px 0 calc(4px + env(safe-area-inset-bottom)); margin-bottom:calc(-18px - env(safe-area-inset-bottom)); border-top:1px solid var(--line); }
+  @media (max-width: 600px) { .actions .btn { flex:1; min-width:0; } }
+  .actions .btn { min-width:160px; }
+
+  /* Lightbox */
+  .lb { position:fixed; inset:0; z-index:50; background:#000e; display:none; flex-direction:column; align-items:center; justify-content:center; padding:16px; }
+  .lb.open { display:flex; }
+  .lb img { max-width:100%; max-height:82vh; border-radius:6px; }
+  .lb .cap { margin-top:10px; color:var(--dim); font-size:13px; text-align:center; }
+  .player .phead { width:100%; max-width:1100px; display:flex; align-items:center; gap:12px; margin-bottom:10px; color:#fff; font-weight:600; }
+  .player .phead span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .player .phead .btn { background:#ffffff1f; color:#fff; padding:8px 14px; }
+  .player video { width:100%; max-width:1100px; max-height:78vh; aspect-ratio:16/9; background:#000; border-radius:6px; }
+
+  /* Clips */
+  .job { display:grid; grid-template-columns:132px 1fr auto; gap:3px 14px; padding:14px 0; border-top:1px solid var(--line); align-items:start; }
+  .job:first-child { border-top:0; }
+  .job .th { grid-row:1 / span 6; width:132px; aspect-ratio:16/9; border-radius:6px; background:var(--panel2) center/cover no-repeat; border:1px solid var(--line); display:grid; place-items:center; color:var(--dim); cursor:pointer; position:relative; overflow:hidden; }
+  .job .th.noimg { cursor:default; }
+  .job .th .pl { width:30px; height:30px; border-radius:50%; background:#000a; display:grid; place-items:center; }
+  .job .th .pl svg { width:12px; height:12px; fill:#fff; margin-left:2px; }
+  .job .meta { grid-column:2 / -1; display:flex; flex-wrap:wrap; gap:4px 12px; color:var(--dim); font-size:12.5px; }
+  .job .meta span { display:inline-flex; align-items:center; gap:5px; }
+  .job .meta svg { width:13px; height:13px; stroke:currentColor; fill:none; stroke-width:2; }
+  .job .noteIn { grid-column:2 / -1; width:100%; font:inherit; font-size:13px; padding:6px 9px; border-radius:6px; border:1px solid transparent; background:transparent; color:var(--fg); margin-left:-9px; }
+  .job .noteIn:hover { border-color:var(--line); }
+  .job .noteIn:focus { border-color:var(--accent); background:var(--panel); outline:none; }
+  .job .noteIn::placeholder { color:var(--dim); }
+  .job .th > svg { width:30px; height:30px; stroke:var(--dim); fill:none; stroke-width:1.5; }
+  .job .st { text-transform:none; }
+  .job:first-child { border-top:0; padding-top:2px; }
+  .job .ttl { font-weight:600; }
+  .st { font-size:11px; font-weight:600; padding:2px 8px; border-radius:5px; text-transform:capitalize; align-self:start; background:var(--panel2); color:var(--dim); }
+  .st.done { background:#3fb68b1f; color:var(--ok); } .st.failed { background:#e5604f1f; color:var(--bad); } .st.check { background:#d2992220; color:var(--warn); }
+  .st.downloading, .st.uploading, .st.queued { background:var(--accent-soft); color:var(--accent); }
+  .job .msg { grid-column:2/-1; color:var(--dim); font-size:13px; }
+  .job .warn { grid-column:2/-1; color:var(--warn); font-size:13px; background:#d2992214; border-radius:6px; padding:6px 9px; }
+  .job .prog { grid-column:2/-1; height:5px; border-radius:3px; background:var(--line); overflow:hidden; }
+  .job .prog i { display:block; height:100%; background:var(--grad); transition:width .5s; }
+  .job .links { grid-column:2/-1; display:flex; gap:8px; flex-wrap:wrap; margin-top:4px; }
+  .job .links a, .job .links button { font:inherit; font-size:13px; text-decoration:none; color:var(--fg); background:var(--panel2); border:1px solid var(--line); border-radius:6px; padding:6px 11px; cursor:pointer; }
+  @media (max-width: 560px) {
+    .job { grid-template-columns:96px 1fr auto; gap:4px 10px; }
+    .job .th { width:96px; grid-row:1 / span 2; }
+    .job .meta, .job .noteIn, .job .msg, .job .warn, .job .prog, .job .links { grid-column:1 / -1; }
+    .job .noteIn { margin-left:-9px; width:calc(100% + 9px); }
+  }
+  .job video { grid-column:1/-1; width:100%; border-radius:8px; background:#000; margin-top:6px; max-height:70vh; }
+  .empty { color:var(--dim); font-size:14px; }
+  .err { color:var(--bad); font-size:13.5px; white-space:pre-wrap; }
+  .code { font:700 26px ui-monospace,monospace; letter-spacing:3px; margin:8px 0; }
+  a { color:var(--accent); }
+  .gear { width:36px; height:36px; border-radius:6px; border:1px solid var(--line); background:var(--panel); color:var(--fg); display:grid; place-items:center; cursor:pointer; flex:none; }
+  .gear svg { width:18px; height:18px; }
+  #ytPill { cursor:pointer; }
+
+  /* Setup journey */
+  .wiz { position:fixed; inset:0; z-index:60; background:var(--bg); overflow:auto; display:none; }
+  .wiz.open { display:block; }
+  .wiz .wrap { max-width:760px; margin:0 auto; padding:22px 18px calc(110px + env(safe-area-inset-bottom)); }
+  .wiz .top { display:flex; align-items:center; gap:12px; margin-bottom:18px; }
+  .wiz .close { margin-left:auto; background:none; border:0; color:var(--dim); font:inherit; font-size:14px; cursor:pointer; padding:8px; }
+  .steps { display:flex; gap:6px; margin-bottom:22px; }
+  .steps i { flex:1; height:4px; border-radius:2px; background:var(--line); transition:.3s; }
+  .steps i.done { background:var(--accent); }
+  .wiz h2.t { font-size:22px; letter-spacing:-.3px; margin:0 0 8px; text-transform:none; color:var(--fg); }
+  .wiz .lead { color:var(--dim); font-size:15.5px; margin:0 0 20px; }
+  .wiz .pane { display:none; animation:fade .25s ease-out; } .wiz .pane.on { display:block; }
+  @keyframes fade { from { opacity:0; transform:translateY(8px); } }
+  .feat { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin:18px 0; }
+  .feat div { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; }
+  .feat b { display:block; margin-bottom:4px; }
+  .feat span { color:var(--dim); font-size:13.5px; }
+  .need { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px 16px; color:var(--dim); font-size:14px; }
+  .need b { color:var(--fg); }
+  .dev { display:flex; align-items:center; gap:12px; background:var(--panel); border:1.5px solid var(--line); border-radius:8px; padding:13px 14px; margin-bottom:8px; cursor:pointer; }
+  .dev.sel { border-color:var(--accent); background:#4b8bf50d; }
+  .dev .ip { font-weight:650; font-variant-numeric:tabular-nums; }
+  .dev .k { color:var(--dim); font-size:12.5px; }
+  .dev .r { margin-left:auto; width:20px; height:20px; border-radius:50%; border:2px solid var(--line); }
+  .dev.sel .r { border:6px solid var(--accent); }
+  .tag2 { font-size:10.5px; font-weight:600; padding:2px 6px; border-radius:5px; background:#3fb68b1f; color:var(--ok); margin-left:6px; letter-spacing:.3px; }
+  .field { margin-bottom:14px; }
+  .field label { display:block; font-size:12.5px; color:var(--dim); margin-bottom:6px; font-weight:500; }
+  .field input { width:100%; font-size:16px; }
+  .checks { margin:16px 0; }
+  .chk { display:flex; gap:12px; align-items:flex-start; padding:10px 0; border-top:1px solid var(--line); }
+  .chk:first-child { border-top:0; }
+  .chk .ic { width:24px; height:24px; border-radius:50%; display:grid; place-items:center; flex:none; font-size:13px; font-weight:800; }
+  .chk .ic.ok { background:#34d39926; color:var(--ok); } .chk .ic.no { background:#f8717126; color:var(--bad); } .chk .ic.warn { background:#fbbf2426; color:var(--warn); }
+  .chk .ic.run { border:2px solid var(--line); border-top-color:var(--accent); animation:sp .8s linear infinite; }
+  .chk b { display:block; font-size:14.5px; } .chk span { color:var(--dim); font-size:13px; }
+  .gsteps { counter-reset:g; margin:0; padding:0; list-style:none; }
+  .gsteps li { position:relative; padding:14px 14px 14px 54px; background:var(--panel); border:1px solid var(--line); border-radius:8px; margin-bottom:10px; }
+  .gsteps li::before { counter-increment:g; content:counter(g); position:absolute; left:14px; top:14px; width:24px; height:24px; border-radius:5px; background:var(--panel2); border:1px solid var(--line2); color:var(--fg); font-weight:600; display:grid; place-items:center; font-size:13px; }
+  .gsteps > li > b { display:block; margin-bottom:3px; }
+  .gsteps span, .gsteps li > div { color:var(--dim); font-size:13.5px; }
+  .gsteps a.go { display:inline-block; margin-top:8px; font-size:13px; font-weight:500; text-decoration:none; color:var(--accent); border:1px solid var(--line2); padding:6px 11px; border-radius:5px; }
+  .kbd { font:600 12.5px ui-monospace,monospace; background:var(--panel2); border:1px solid var(--line); border-radius:5px; padding:1px 6px; color:var(--fg); }
+  .tip { border:1px solid #e3a93b40; background:#e3a93b0d; padding:10px 12px; border-radius:6px; font-size:13.5px; color:#e8d6ad; margin:12px 0; }
+  .namegrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:12px; }
+  .namegrid .nc { background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .namegrid img { width:100%; aspect-ratio:16/9; object-fit:cover; display:block; background:#05070a; }
+  .namegrid .nb { padding:10px; }
+  .namegrid .nb div { font-size:12px; color:var(--dim); margin-bottom:6px; }
+  .namegrid input { width:100%; }
+  .bigcode { font:800 34px ui-monospace,monospace; letter-spacing:5px; text-align:center; padding:16px; background:var(--panel2); border:1px dashed var(--accent); border-radius:8px; margin:12px 0; }
+  .wfoot { position:fixed; left:0; right:0; bottom:0; padding:12px 18px calc(12px + env(safe-area-inset-bottom)); background:#0b0e12e6; backdrop-filter:blur(14px); border-top:1px solid var(--line); z-index:61; display:none; }
+  .wiz.open + .wfoot, .wfoot.on { display:block; }
+  .wfoot .in { max-width:760px; margin:0 auto; display:flex; gap:10px; align-items:center; }
+  .wfoot .btn { min-width:130px; }
+  .ok-big { width:64px; height:64px; border-radius:50%; background:var(--ok); display:grid; place-items:center; margin:10px auto 18px; }
+  .ok-big svg { width:34px !important; height:34px !important; }
+  .ok-big svg { width:44px; height:44px; }
+  details.adv summary { cursor:pointer; color:var(--dim); font-size:13px; margin:4px 0 10px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 10l4.5-2.5v9L16 14"/><rect x="3" y="7" width="13" height="10" rx="2"/></svg></div>
+    <div><h1>NVR Export <span class="ver" id="ver"></span></h1><div class="sub" id="subTitle">Full-quality footage from your Wisenet / Samsung NVR</div></div>
+    <span class="pill" id="ytPill"><span class="dot"></span><span>YouTube…</span></span>
+    <button class="gear" id="gear" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 004.6 15a1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 009 4.6a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
+  </header>
+
+
+  <section class="card">
+    <h2>When</h2>
+    <div class="when">
+      <div class="f"><label>Day</label>
+        <div class="seg" id="dayChips">
+          <button class="chip day" data-d="0"><b></b><small>Today</small></button><button class="chip day" data-d="1"><b></b><small>Yesterday</small></button><button class="chip day" data-d="2"><b></b><small>2 days ago</small></button>
+          <span class="chip cal" id="calChip" title="Pick a date"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg><span id="calTxt"></span><input type="date" id="day"></span>
+        </div></div>
+      <div class="f"><label>Time</label>
+        <div class="range"><input type="text" id="start" class="tm" inputmode="numeric" maxlength="8" autocomplete="off" aria-label="From"><span class="arr">→</span><input type="text" id="end" class="tm" inputmode="numeric" maxlength="8" autocomplete="off" aria-label="To">
+          <select id="lenSel" class="len" aria-label="Length"><option value="30">30 sec</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option><option value="600">10 min</option><option value="900">15 min</option><option value="1800">30 min</option><option value="custom" hidden></option></select></div></div>
+      <div class="note" id="whenNote"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Cameras <span class="grow"></span><button class="link" id="selAll">All</button><button class="link" id="selNone">None</button><button class="link" id="refresh">Refresh</button></h2>
+    <div class="note" style="margin:-4px 0 12px">Tap to pick. Picked cameras show the recorded picture at your start time; the rest show live.</div>
+    <div id="cams" class="cams"><div class="empty">Loading cameras…</div></div>
+  </section>
+
+  <section class="card">
+    <h2>Clips</h2>
+    <div id="jobs"><div class="empty">No clips yet.</div></div>
+  </section>
+
+</main>
+
+<div class="bar"><div class="in">
+  <div class="sum"><b id="sumA">Pick a camera</b><span id="sumB"></span></div>
+  <label class="tog"><input type="checkbox" id="upload" checked><i></i>YouTube</label>
+  <button class="btn" id="getBtn" disabled>Get clips</button>
+</div></div>
+
+<div class="sheet" id="sheet"><div class="box">
+  <h3>Check before downloading</h3>
+  <div class="note">Clip: <b id="pvWhen"></b>. The picture is the start of the clip, straight from the recording.</div>
+  <div id="pvList"></div>
+  <input type="text" id="title" placeholder="YouTube title (optional, automatic if blank)" style="width:100%;margin-bottom:14px">
+  <div id="formErr" class="err" style="margin-bottom:10px"></div>
+  <div class="actions"><button class="btn ghost" id="sheetBack">Change</button><button class="btn" id="go">Download</button></div>
+</div></div>
+
+<div class="lb" id="lb"><img id="lbImg" alt=""><div class="cap" id="lbCap"></div></div>
+<div class="lb player" id="player">
+  <div class="phead"><span id="playerCap"></span><button class="btn ghost" id="playerClose">✕ Close</button></div>
+  <video id="playerVid" controls playsinline></video>
+</div>
+
+<div class="wiz" id="wiz"><div class="wrap">
+  <div class="top">
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 10l4.5-2.5v9L16 14"/><rect x="3" y="7" width="13" height="10" rx="2"/></svg></div>
+    <b>NVR Export setup</b>
+    <button class="close" id="wizClose">Close ✕</button>
+  </div>
+  <div class="steps" id="wizSteps"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+
+  <!-- 0 welcome -->
+  <section class="pane" data-p="0">
+    <h2 class="t">Set up NVR Export</h2>
+    <p class="lead">Pick cameras and a time. NVR Export pulls the original recording off your Wisenet recorder (every frame, full resolution, not re-encoded), saves it in Home Assistant, and can upload it to your YouTube channel.</p>
+    <div class="feat">
+      <div><b>Full quality</b><span>Exported the way Wisenet Viewer does it, not the thinned-out playback stream.</span></div>
+      <div><b>Check first</b><span>See the recorded picture at your start time before anything downloads.</span></div>
+      <div><b>YouTube, optional</b><span>Private uploads to your own channel. Clips always stay in Home Assistant.</span></div>
+    </div>
+    <div class="need"><b>You'll need:</b> your recorder's login (2 minutes). For YouTube, a Google account (about 10 minutes, once).</div>
+  </section>
+
+  <!-- 1 find -->
+  <section class="pane" data-p="1">
+    <h2 class="t">Find your recorder</h2>
+    <p class="lead">Looking for Wisenet devices on your network…</p>
+    <div id="devList"></div>
+    <div class="field" style="margin-top:14px"><label for="hostIn">Or type its address</label><input type="text" id="hostIn" placeholder="e.g. 192.168.1.200" inputmode="decimal" autocomplete="off"></div>
+    <button class="link" id="rescan" style="padding:0">↻ Scan again</button>
+  </section>
+
+  <!-- 2 sign in -->
+  <section class="pane" data-p="2">
+    <h2 class="t">Sign in to the recorder</h2>
+    <p class="lead">Use the login you use for the recorder's web page or Wisenet app. It's kept only inside this add-on.</p>
+    <div class="field"><label>Recorder</label><input type="text" id="hostShow" readonly></div>
+    <div class="field"><label for="userIn">Username</label><input type="text" id="userIn" value="admin" autocomplete="username" autocapitalize="off"></div>
+    <div class="field"><label for="passIn">Password</label><input type="password" id="passIn" autocomplete="current-password" placeholder=""></div>
+    <details class="adv"><summary>Advanced</summary><div class="field"><label for="httpIn">Web port</label><input type="text" id="httpIn" value="80" inputmode="numeric"></div></details>
+    <button class="btn" id="testBtn" style="width:100%">Connect &amp; test</button>
+    <div class="checks" id="checks"></div>
+  </section>
+
+  <!-- 3 names -->
+  <section class="pane" data-p="3">
+    <h2 class="t">Name your cameras</h2>
+    <p class="lead">Names like "Driveway" or "Front door" make picking easy, and work in scripts and Assist too. Leave any blank to keep the recorder's name.</p>
+    <div class="namegrid" id="nameGrid"><div class="empty">Loading cameras…</div></div>
+  </section>
+
+  <!-- 4 youtube -->
+  <section class="pane" data-p="4">
+    <h2 class="t">Connect YouTube <span class="note" style="font-size:14px;font-weight:500">optional</span></h2>
+    <p class="lead">Uploads go to <b>your</b> channel through <b>your own</b> free Google app, so nobody else is involved. Do this once; it takes about 10 minutes.</p>
+    <div id="ytDone" hidden></div>
+    <div id="ytGuide">
+      <div class="tip">Signed in to several Google accounts? Do these steps in a <b>private/incognito window</b> signed in only to the account that owns your YouTube channel.</div>
+      <ol class="gsteps">
+        <li><b>Create a project</b><span>Name it <span class="kbd">NVR Export</span> and press Create.</span><br><a class="go" target="_blank" rel="noopener" href="https://console.cloud.google.com/projectcreate">Open Google Cloud ↗</a></li>
+        <li><b>Turn on the YouTube Data API v3</b><span>Check the project at the top says NVR Export, then press <b>Enable</b>.</span><br><a class="go" target="_blank" rel="noopener" href="https://console.cloud.google.com/apis/library/youtube.googleapis.com">Open the API page ↗</a></li>
+        <li><b>Describe your app</b><span>Press <b>Get started</b>. App name <span class="kbd">NVR Export</span>, your email as support email · Audience <b>External</b> · your email as contact · agree · Create.</span><br><a class="go" target="_blank" rel="noopener" href="https://console.cloud.google.com/auth/overview">Open Google Auth Platform ↗</a></li>
+        <li><b>Publish it</b><span>Under <b>Audience</b>, press <b>Publish app</b> → Confirm. Without this, Google signs you out every 7 days. No review is needed for your own use.</span><br><a class="go" target="_blank" rel="noopener" href="https://console.cloud.google.com/auth/audience">Open Audience ↗</a></li>
+        <li><b>Create a client</b><span>Press <b>Create client</b>. Application type <b>TVs and Limited Input devices</b> (exactly this one), name <span class="kbd">NVR Export</span>, Create. Copy the <b>Client ID</b> and <b>Client secret</b>.</span><br><a class="go" target="_blank" rel="noopener" href="https://console.cloud.google.com/auth/clients">Open Clients ↗</a></li>
+        <li><b>Paste them here</b>
+          <div class="field" style="margin-top:10px"><label for="cidIn">Client ID</label><input type="text" id="cidIn" placeholder="….apps.googleusercontent.com" autocomplete="off" autocapitalize="off"></div>
+          <div class="field"><label for="csecIn">Client secret</label><input type="password" id="csecIn" placeholder="GOCSPX-…" autocomplete="off"></div>
+          <button class="btn" id="ytConnect" style="width:100%">Connect YouTube</button>
+          <div class="err" id="ytErr" style="margin-top:8px"></div>
+        </li>
+      </ol>
+    </div>
+    <div id="ytCode" hidden>
+      <div class="need">On any device, open <b>google.com/device</b> and enter this code. Sign in with the account that owns your channel. If Google says it hasn't verified the app, press <b>Continue</b>: it's your own app.</div>
+      <div class="bigcode" id="ytCodeTxt">····</div>
+      <div style="display:flex;gap:10px"><a class="btn" id="ytOpen" target="_blank" rel="noopener" href="https://www.google.com/device" style="flex:1;text-align:center;text-decoration:none">Open google.com/device ↗</a><button class="btn ghost" id="ytCopy">Copy code</button></div>
+      <div class="note" style="text-align:center;margin-top:12px">Waiting for Google… this page updates by itself.</div>
+    </div>
+  </section>
+
+  <!-- 5 done -->
+  <section class="pane" data-p="5">
+    <div class="ok-big"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg></div>
+    <h2 class="t" style="text-align:center">You're all set</h2>
+    <p class="lead" style="text-align:center" id="doneTxt"></p>
+    <div class="need" style="font-size:13.5px">Clips are saved to <b>Media → nvr_clips</b>. Reopen these steps any time with the ⚙ button. To trigger clips from dashboards, automations or Assist, see the add-on's Documentation tab.</div>
+  </section>
+</div></div>
+<div class="wfoot" id="wfoot"><div class="in">
+  <button class="btn ghost" id="wBack">Back</button><div style="flex:1"></div>
+  <button class="link" id="wSkip" hidden>Skip</button>
+  <button class="btn" id="wNext">Next</button>
+</div></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const api = (p, opts) => fetch(p, opts).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; });
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = (x) => String(x).padStart(2, '0');
+const ICON_TICK = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>';
+const ICON_PEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>';
+const ICON_ZOOM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>';
+
+// ---------- local time helpers (the recorder's time zone = Home Assistant's) ----------
+let TZNAME = 'UTC';
+function ukParts(d = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {timeZone:TZNAME, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'}).formatToParts(d).map(x => [x.type, x.value]));
+  return {day: `${p.year}-${p.month}-${p.day}`, secs: +p.hour * 3600 + +p.minute * 60 + +p.second};
+}
+const toSecs = (t) => { const [h, m, s] = (t || '0:0').split(':').map(Number); return h * 3600 + m * 60 + (s || 0); };
+const fmt = (s) => { s = ((s % 86400) + 86400) % 86400; return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
+const dayShift = (day, n) => { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const dateTxt = (day) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short', timeZone:'UTC'});
+const dayLabel = (day) => {
+  const t = ukParts().day;
+  if (day === t) return 'Today'; if (day === dayShift(t, -1)) return 'Yesterday';
+  return new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', {weekday:'short', day:'numeric', month:'short', timeZone:'UTC'});
+};
+const lenLabel = (s) => s % 60 ? (s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} sec` : `${s} sec`) : `${s / 60} min`;
+
+// ---------- state ----------
+let lenSecs = 300;
+let cams = [];
+const picked = new Set(JSON.parse(localStorage.getItem('nvrc.picked') || '[]').map(String));
+const savePicked = () => localStorage.setItem('nvrc.picked', JSON.stringify([...picked]));
+if (localStorage.getItem('nvrc.len')) lenSecs = +localStorage.getItem('nvrc.len') || 300;
+
+function startStr() { return `${$('day').value} ${$('start').value}`; }
+function endSecsAbs() { return toSecs($('start').value) + lenSecs; }  // may exceed 86400 (next day)
+
+function syncEnd() { $('end').value = fmt(endSecsAbs()); }
+function syncChips() {
+  const sel = $('lenSel'), std = [...sel.options].some(o => +o.value === lenSecs);
+  const cust = sel.querySelector('[value=custom]'); cust.hidden = std;
+  if (std) sel.value = String(lenSecs); else { cust.textContent = lenLabel(lenSecs); sel.value = 'custom'; }
+  const t = ukParts().day;
+  let hit = false;
+  document.querySelectorAll('#dayChips .chip[data-d]').forEach(c => { const on = $('day').value === dayShift(t, -c.dataset.d); hit = hit || on; c.classList.toggle('sel', on); });
+  $('calChip').classList.toggle('sel', !hit);
+  $('calTxt').textContent = hit ? '' : ' ' + dayLabel($('day').value);
+  document.querySelectorAll('#dayChips .chip[data-d] b').forEach(b => b.textContent = dateTxt(dayShift(t, -b.parentNode.dataset.d)));
+}
+
+function whenChanged() {
+  syncChips();
+  const now = ukParts();
+  const future = $('day').value > now.day || ($('day').value === now.day && endSecsAbs() > now.secs);
+  const note = $('whenNote');
+  note.className = 'note' + (future ? ' bad' : '');
+  note.textContent = future ? 'That runs into the future: pick an earlier start or shorter length.'
+                            : endSecsAbs() >= 86400 ? 'Ends the next day.' : '';
+  updateBar(future);
+  scheduleStills();
+}
+
+document.querySelectorAll('#dayChips .chip[data-d]').forEach(c => c.addEventListener('click', () => { $('day').value = dayShift(ukParts().day, -c.dataset.d); whenChanged(); }));
+$('lenSel').addEventListener('change', e => { if (e.target.value === 'custom') return; lenSecs = +e.target.value; localStorage.setItem('nvrc.len', lenSecs); syncEnd(); whenChanged(); });
+$('day').addEventListener('change', whenChanged);
+// Accepts 15:48, 15:48:30, 1548, 154830, 9:05 -> always shown as HH:MM:SS (24-hour)
+function normTime(v, fallback) {
+  const d = (v || '').replace(/[^0-9:]/g, '');
+  let h, m, sec = 0;
+  if (d.includes(':')) { [h, m, sec = 0] = d.split(':').map(x => +x || 0); }
+  else if (d.length >= 3) { h = +d.slice(0, d.length > 4 ? d.length - 4 : d.length - 2); m = +d.slice(-4, -2 || undefined); if (d.length <= 4) { m = +d.slice(-2); } else { sec = +d.slice(-2); } }
+  else return fallback;
+  if (!(h >= 0 && h < 24 && m >= 0 && m < 60 && sec >= 0 && sec < 60)) return fallback;
+  return fmt(h * 3600 + m * 60 + sec);
+}
+// Time boxes work like a clock: tap the hours, minutes or seconds to select just
+// that part, type two digits to replace it, and it moves on to the next part.
+// Arrow keys also work (left/right to move, up/down to change).
+function startChanged() { syncEnd(); whenChanged(); }
+function endChanged() {
+  let d = toSecs($('end').value) - toSecs($('start').value);
+  if (d <= 0) d += 86400;
+  lenSecs = d; whenChanged();
+}
+['start', 'end'].forEach(id => {
+  const el = $(id), done = id === 'start' ? startChanged : endChanged;
+  let seg = 0, typed = '';
+  const pick = (n) => { seg = Math.max(0, Math.min(2, n)); typed = ''; el.setSelectionRange(seg * 3, seg * 3 + 2); };
+  const segAt = (pos) => pos <= 2 ? 0 : pos <= 5 ? 1 : 2;
+  const setPart = (val) => {
+    const parts = (normTime(el.value, '00:00:00')).split(':').map(Number);
+    parts[seg] = val; el.value = fmt(parts[0] * 3600 + parts[1] * 60 + parts[2]); done();
+  };
+  el.addEventListener('mouseup', (e) => { e.preventDefault(); pick(segAt(el.selectionStart)); });
+  el.addEventListener('focus', () => setTimeout(() => pick(segAt(el.selectionStart || 0)), 0));
+  el.addEventListener('beforeinput', (e) => {
+    e.preventDefault();
+    if (e.inputType && e.inputType.startsWith('delete')) { typed = ''; setPart(0); el.setSelectionRange(seg * 3, seg * 3 + 2); return; }
+    const digits = (e.data || '').replace(/\D/g, '');
+    if (!digits) return;
+    for (const d of digits) {
+      typed += d;
+      const max = seg === 0 ? 23 : 59;
+      let v = +typed;
+      if (typed.length === 1 && v * 10 > max) { setPart(v); if (seg < 2) pick(seg + 1); else pick(seg); continue; }
+      setPart(Math.min(v, max));
+      if (typed.length >= 2) { if (seg < 2) pick(seg + 1); else pick(seg); }
+      else el.setSelectionRange(seg * 3, seg * 3 + 2);
+    }
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); pick(seg - 1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); pick(seg + 1); }
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const step = (e.key === 'ArrowUp' ? 1 : -1) * [3600, 60, 1][seg];
+      el.value = fmt(toSecs(el.value) + step); done(); el.setSelectionRange(seg * 3, seg * 3 + 2);
+    }
+  });
+  el.addEventListener('paste', (e) => {
+    e.preventDefault();
+    const v = normTime((e.clipboardData || window.clipboardData).getData('text'), '');
+    if (v) { el.value = v; done(); }
+  });
+});
+
+// ---------- cameras ----------
+const camName = (c) => c.label || (c.aliases.length ? c.aliases[0].replace(/\b\w/g, x => x.toUpperCase()) : c.name);
+
+// "myaziTest · H.264 · 2560×1920 · 30 fps · 17 Mbps"
+function recSpec(c) {
+  const codec = (c.codec || '').replace(/^H(26[45])$/i, 'H.$1');
+  const mb = parseFloat(c.mbps);
+  return [c.profile, codec, (c.resolution || '').replace('x', '×'), c.fps && c.fps + ' fps', mb > 0 && Math.round(mb) + ' Mbps']
+    .filter(Boolean).join(' · ') || 'No recording settings';
+}
+// Loads a recorded still; resolves to an object URL, or throws with a short reason.
+// The NVR can be slow to answer when several pictures are asked for, so it keeps
+// trying (up to 4 times) before giving up. "No recording" answers are final.
+async function fetchStill(n, start) {
+  let last;
+  for (let i = 0; i < 4; i++) {
+    try {
+      const r = await fetch('api/preview?' + new URLSearchParams({camera: n, start}));
+      if (r.ok) return URL.createObjectURL(await r.blob());
+      let msg = ''; try { msg = (await r.json()).error || ''; } catch (_) {}
+      last = new Error(msg); last.none = /no (recording|picture)/i.test(msg);
+      if (last.none) throw last;
+    } catch (e) { if (e.none) throw e; last = e; }
+    await new Promise(r => setTimeout(r, 2000 * (i + 1)));
+  }
+  throw last || new Error('');
+}
+function renderCams() {
+  if (!cams.length) return;
+  $('cams').innerHTML = cams.map(c => `
+    <div class="cam${picked.has(String(c.number)) ? ' on' : ''}" data-n="${c.number}">
+      <div class="pic">
+        <img alt="" data-live="api/snapshot/${c.number}?t=${Date.now()}" src="api/snapshot/${c.number}?t=${Date.now()}">
+        <div class="shade"></div>
+        <span class="badge live">LIVE</span>
+        <button class="iconbtn zoom" title="Enlarge">${ICON_ZOOM}</button>
+        <button class="iconbtn ren" title="Rename">${ICON_PEN}</button>
+        <div class="meta">
+          <div><div class="name">${esc(camName(c))}</div>
+          <div class="spec">${esc(c.name)}${c.ip ? ' · ' + esc(c.ip) : ''}</div>
+          <div class="spec">${esc(recSpec(c))}</div></div>
+          <div class="tick">${ICON_TICK}</div>
+        </div>
+      </div>
+    </div>`).join('');
+  $('cams').querySelectorAll('.cam').forEach(el => {
+    const n = el.dataset.n;
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('.iconbtn')) return;
+      picked.has(n) ? picked.delete(n) : picked.add(n); savePicked();
+      el.classList.toggle('on', picked.has(n));
+      updateBar(); scheduleStills();
+    });
+    el.querySelector('.ren').addEventListener('click', async () => {
+      const c = cams.find(x => String(x.number) === n);
+      const v = prompt(`Name for ${c.name} (${c.ip}). Leave blank to clear.`, c.label || '');
+      if (v === null) return;
+      try { cams = (await api('api/names', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({number:+n, name:v})})).filter(x => x.on); renderCams(); updateBar(); }
+      catch (err) { alert(err.message); }
+    });
+    el.querySelector('.zoom').addEventListener('click', () => {
+      const img = el.querySelector('img');
+      $('lbImg').src = img.src; $('lbCap').textContent = `${camName(cams.find(x => String(x.number) === n))} · ${el.querySelector('.badge').textContent}`;
+      $('lb').classList.add('open');
+    });
+  });
+  scheduleStills(0);
+}
+$('lb').addEventListener('click', () => $('lb').classList.remove('open'));
+function closePlayer() { const v = $('playerVid'); v.pause(); v.removeAttribute('src'); v.load(); $('player').classList.remove('open'); }
+$('playerClose').addEventListener('click', closePlayer);
+$('player').addEventListener('click', (e) => { if (e.target === $('player')) closePlayer(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('player').classList.contains('open')) closePlayer(); });
+
+async function loadCameras() {
+  try {
+    cams = (await api('api/cameras')).filter(c => c.on);
+    for (const n of [...picked]) if (!cams.some(c => String(c.number) === n)) picked.delete(n);
+    renderCams(); updateBar();
+  } catch (e) { $('cams').innerHTML = `<div class="err">Can’t read cameras from the NVR: ${esc(e.message)}</div>`; }
+}
+$('selAll').addEventListener('click', () => { cams.forEach(c => picked.add(String(c.number))); savePicked(); renderCams(); updateBar(); });
+$('selNone').addEventListener('click', () => { picked.clear(); savePicked(); renderCams(); updateBar(); });
+$('refresh').addEventListener('click', () => renderCams());
+
+// Picked cameras: show the recorded still at the start time. Others: live.
+let stillTimer = null, stillSeq = 0;
+function scheduleStills(delay = 700) {
+  clearTimeout(stillTimer);
+  stillTimer = setTimeout(loadStills, delay);
+}
+function loadStills() {
+  const seq = ++stillSeq, key = startStr();
+  $('cams').querySelectorAll('.cam').forEach(el => {
+    const img = el.querySelector('img'), badge = el.querySelector('.badge'), n = el.dataset.n;
+    el.querySelector('.spin')?.remove();
+    if (!picked.has(n)) {
+      if (img.dataset.at) { img.src = img.dataset.live; delete img.dataset.at; }
+      badge.className = 'badge live'; badge.textContent = 'LIVE';
+      return;
+    }
+    if (img.dataset.at === key) return;
+    img.classList.add('loading');
+    el.querySelector('.pic').insertAdjacentHTML('beforeend', '<span class="spin"></span>');
+    fetchStill(n, key).then(url => {
+      if (seq !== stillSeq) return; img.src = url; img.dataset.at = key; img.classList.remove('loading'); el.querySelector('.spin')?.remove();
+      badge.className = 'badge rec'; badge.textContent = `REC ${dateTxt($('day').value)}, ${$('start').value}`;
+    }).catch(e => {
+      if (seq !== stillSeq) return; img.classList.remove('loading'); el.querySelector('.spin')?.remove(); delete img.dataset.at;
+      badge.className = 'badge miss'; badge.textContent = e.none ? 'NO RECORDING AT ' + $('start').value : "PICTURE DIDN'T LOAD";
+    });
+  });
+}
+
+// ---------- bottom bar ----------
+let blocked = false;
+function updateBar(future) {
+  if (future !== undefined) blocked = future;
+  const list = cams.filter(c => picked.has(String(c.number)));
+  $('sumA').textContent = list.length ? list.map(camName).join(' + ') : 'Pick a camera';
+  $('sumB').textContent = `${dateTxt($('day').value)}, ${$('start').value} – ${$('end').value} · ${lenLabel(lenSecs)}`;
+  $('getBtn').textContent = list.length > 1 ? `Get ${list.length} clips` : 'Get clip';
+  $('getBtn').disabled = !list.length || blocked;
+}
+
+// ---------- confirm sheet ----------
+function body() {
+  return { cameras: [...picked].map(Number).sort((a, b) => a - b), start: startStr(), end: $('end').value,
+           title: $('title').value, upload: $('upload').checked };
+}
+$('getBtn').addEventListener('click', () => {
+  $('formErr').textContent = '';
+  const list = cams.filter(c => picked.has(String(c.number)));
+  $('pvList').innerHTML = list.map(c => `
+    <div class="pv" data-n="${c.number}"><div class="t">${esc(camName(c))}</div>
+      <div class="note">${esc(c.name)} · records ${esc(recSpec(c))}</div>
+      <figure><span class="spin"></span><figcaption>START ${esc($('start').value)}</figcaption></figure></div>`).join('');
+  $('pvWhen').textContent = `${dateTxt($('day').value)}, ${$('start').value} – ${$('end').value} (${lenLabel(lenSecs)})`;
+  list.forEach(c => {
+    const fig = $('pvList').querySelector(`.pv[data-n="${c.number}"] figure`);
+    fetchStill(c.number, startStr()).then(url => { fig.querySelector('.spin')?.remove(); fig.insertAdjacentHTML('afterbegin', `<img src="${url}" alt="">`); })
+      .catch(e => { fig.querySelector('.spin')?.remove(); fig.insertAdjacentHTML('afterbegin', `<div class="missing">${e.none ? 'No recording at this time' : "Couldn't load the picture. You can still download."}</div>`); });
+  });
+  $('go').textContent = (list.length > 1 ? `Download ${list.length} clips` : 'Download') + ($('upload').checked ? ' + YouTube' : '');
+  $('sheet').classList.add('open');
+});
+$('sheetBack').addEventListener('click', () => $('sheet').classList.remove('open'));
+$('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) $('sheet').classList.remove('open'); });
+$('go').addEventListener('click', async () => {
+  $('go').disabled = true; $('formErr').textContent = '';
+  try {
+    await api('api/clip', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body())});
+    $('title').value = ''; $('sheet').classList.remove('open');
+    await loadJobs();
+    document.querySelector('#jobs').scrollIntoView({behavior:'smooth', block:'start'});
+  } catch (e) { $('formErr').textContent = e.message; }
+  $('go').disabled = false;
+});
+$('upload').addEventListener('change', () => localStorage.setItem('nvrc.upload', $('upload').checked ? '1' : '0'));
+
+// ---------- clips ----------
+const seen = {};
+const ICON = {
+  cam: '<svg viewBox="0 0 24 24"><path d="M3 7h12v10H3z"/><path d="M15 10l6-3v10l-6-3"/></svg>',
+  len: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  yt:  '<svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>',
+  hd:  '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9v6M7 12h4M11 9v6M14 9v6h2a3 3 0 0 0 0-6z"/></svg>',
+};
+const PLAY = '<span class="pl"><svg viewBox="0 0 10 12"><path d="M0 0l10 6-10 6z"/></svg></span>';
+const STATE = { queued:'Waiting', downloading:'Downloading', uploading:'Uploading', done:'Ready', check:'Saved – check it', failed:"Didn't work" };
+function clipLen(j) {
+  const s = (new Date(j.end) - new Date(j.start)) / 1000;
+  return isFinite(s) && s > 0 ? lenLabel(Math.round(s)) : '';
+}
+function openClip(j) {
+  $('playerCap').textContent = j.label || j.file_name;
+  $('playerVid').src = 'api/file/' + encodeURIComponent(j.file_name);
+  $('player').classList.add('open');
+  $('playerVid').play().catch(() => {});
+}
+async function saveNote(id, note) {
+  try { await api(`api/jobs/${id}/note`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({note})}); }
+  catch (e) { /* keep what they typed; it'll try again on the next change */ }
+}
+async function loadJobs() {
+  const js = await api('api/jobs');
+  const box = $('jobs');
+  if (!js.length) { box.innerHTML = '<div class="empty">No clips yet. Pick a camera and a time above, then press Get clips.</div>'; return; }
+  box.querySelector('.empty')?.remove();
+  js.forEach((j, i) => {
+    const sig = JSON.stringify(j);
+    let el = $('job-' + j.id);
+    if (el && (seen[j.id] === sig || el.contains(document.activeElement))) {
+      if (el && box.children[i] !== el) box.insertBefore(el, box.children[i] || null);
+      return;
+    }
+    seen[j.id] = sig;
+    const active = ['queued', 'downloading', 'uploading'].includes(j.state);
+    const playable = j.file_name && j.state !== 'queued' && j.state !== 'downloading';
+    const [name, ...rest] = String(j.label || '').split(' · ');
+    const when = rest.join(' · ');
+    const thumb = j.thumb ? `style="background-image:url('api/file/${encodeURIComponent(j.thumb)}')"` : '';
+    const html = `
+      <div class="th ${playable ? '' : 'noimg'}" ${thumb} ${playable ? 'data-open title="Play"' : ''}>${playable ? PLAY : (active ? '<span class="spin"></span>' : ICON.cam)}</div>
+      <div class="ttl">${esc(name)}</div><span class="st ${esc(j.state)}">${esc(STATE[j.state] || j.state)}</span>
+      <div class="meta">
+        ${when ? `<span>${ICON.len}${esc(when)}${clipLen(j) ? ' · ' + esc(clipLen(j)) : ''}</span>` : ''}
+        ${j.spec ? `<span>${ICON.hd}${esc(j.spec)}</span>` : ''}
+        ${j.video_url ? `<span>${ICON.yt}On YouTube</span>` : ''}
+      </div>
+      ${active ? `<div class="prog"><i style="width:${j.progress}%"></i></div>` : ''}
+      ${j.message && !/^Saved( · .*)?$/.test(j.message) ? `<div class="msg">${esc(j.message)}</div>` : ''}
+      ${j.warning ? `<div class="warn">${esc(j.warning)}</div>` : ''}
+      <input class="noteIn" type="text" maxlength="300" placeholder="Add a note, e.g. red van, parcel taken" value="${esc(j.note || '')}">
+      <div class="links">
+        ${playable ? `<button data-play>▶ Play</button><a href="api/file/${encodeURIComponent(j.file_name)}" download>Download</a>` : ''}
+        ${j.video_url ? `<a href="${esc(j.video_url)}" target="_blank" rel="noopener">YouTube ↗</a>` : ''}
+      </div>`;
+    if (!el) { el = document.createElement('div'); el.className = 'job'; el.id = 'job-' + j.id; }
+    el.innerHTML = html;
+    const ref = box.children[i];
+    if (ref !== el) box.insertBefore(el, ref || null);
+    el.querySelectorAll('[data-play], [data-open]').forEach(b => b.addEventListener('click', () => openClip(j)));
+    const n = el.querySelector('.noteIn');
+    let last = n.value;
+    const commit = () => { if (n.value !== last) { last = n.value; j.note = n.value; seen[j.id] = JSON.stringify(j); saveNote(j.id, n.value); } };
+    n.addEventListener('blur', commit);
+    n.addEventListener('keydown', e => { if (e.key === 'Enter') { commit(); n.blur(); } });
+  });
+  const ids = new Set(js.map(j => 'job-' + j.id));
+  [...box.children].forEach(c => { if (c.id && !ids.has(c.id)) c.remove(); });
+}
+
+// ---------- status / YouTube ----------
+let STATUS = null;
+async function loadStatus() {
+  const s = STATUS = await api('api/status');
+  if (!s.upload_enabled) { $('upload').checked = false; $('upload').disabled = true; }
+  const y = s.youtube, pill = $('ytPill');
+  pill.innerHTML = `<span class="dot ${y.connected ? 'ok' : 'bad'}"></span><span>${y.connected ? 'YouTube ' + esc(y.channel || 'connected') : 'YouTube off'}</span>`;
+  pill.onclick = () => openWizard(4);
+  if (!y.connected) { $('upload').checked = false; $('upload').disabled = true; $('upload').closest('.tog').title = 'Set up YouTube in Settings'; }
+  else if (s.upload_enabled) { $('upload').disabled = false; }
+  let h = '';
+  if (!y.configured) h = `Optional: upload clips to your own YouTube channel. <button class="btn ghost" id="ytSetup" style="padding:8px 14px;font-size:13px;margin-left:6px">Set up YouTube</button>`;
+  else if (y.pending) h = `Go to <a href="${esc(y.pending.verification_url)}" target="_blank" rel="noopener">${esc(y.pending.verification_url)}</a>, sign in with the Google account that owns your channel, and enter:<div class="code">${esc(y.pending.user_code)}</div>This page updates when it’s done.`;
+  else if (y.connected) h = `Connected to <b>${esc(y.channel || 'your channel')}</b>. Uploads are private.`;
+  else h = `Not connected. <button class="btn ghost" id="ytOn" style="padding:8px 14px;font-size:13px">Connect YouTube</button>`;
+  if (y.error) h += `<div class="err">${esc(y.error)}</div>`;
+  if ($('yt') && $('yt').dataset.h !== h) { $('yt').innerHTML = h; $('yt').dataset.h = h; $('yt').classList.remove('empty'); }
+  $('ytSetup')?.addEventListener('click', () => openWizard(4));
+  $('ytOn')?.addEventListener('click', async () => { try { await api('api/youtube/connect', {method:'POST'}); loadStatus(); } catch (e) { $('yt').insertAdjacentHTML('beforeend', `<div class="err">${esc(e.message)}</div>`); } });
+  updateBar();
+}
+
+// ---------- setup journey ----------
+let wStep = 0, chosenHost = '', tested = false;
+function openWizard(step = 0) {
+  $('wiz').classList.add('open'); $('wfoot').classList.add('on');
+  document.body.style.overflow = 'hidden';
+  $('wizClose').hidden = !(STATUS && STATUS.setup.nvr_ready);
+  showStep(step);
+}
+function closeWizard() {
+  $('wiz').classList.remove('open'); $('wfoot').classList.remove('on');
+  document.body.style.overflow = '';
+  if (STATUS && STATUS.setup.nvr_ready) { startMain(); loadCameras(); }
+}
+$('gear').addEventListener('click', () => openWizard(STATUS && STATUS.setup.nvr_ready ? 2 : 0));
+$('wizClose').addEventListener('click', closeWizard);
+
+function showStep(n) {
+  wStep = n;
+  document.querySelectorAll('.wiz .pane').forEach(p => p.classList.toggle('on', +p.dataset.p === n));
+  document.querySelectorAll('#wizSteps i').forEach((b, i) => b.classList.toggle('done', i <= n));
+  $('wiz').scrollTop = 0;
+  $('wBack').style.visibility = n === 0 || n === 5 ? 'hidden' : 'visible';
+  $('wSkip').hidden = n !== 4 || (STATUS && STATUS.youtube.connected);
+  $('wNext').textContent = n === 0 ? "Let's go" : n === 5 ? 'Open NVR Export' : n === 4 ? (STATUS && STATUS.youtube.connected ? 'Next' : 'Skip for now') : 'Next';
+  if (n === 4 && STATUS && !STATUS.youtube.connected) $('wSkip').hidden = true;
+  if (n === 1) { if (!$('devList').dataset.done) scan(); }
+  if (n === 2) { $('hostShow').value = chosenHost || STATUS.setup.nvr_host || ''; if (STATUS.setup.nvr_username) $('userIn').value = STATUS.setup.nvr_username;
+                 $('passIn').placeholder = STATUS.setup.has_nvr_password && $('hostShow').value === STATUS.setup.nvr_host ? 'Saved (leave blank to keep)' : ''; }
+  if (n === 3) loadNames();
+  if (n === 4) renderYT();
+  if (n === 5) $('doneTxt').textContent = `Connected to ${STATUS.setup.nvr_host}${STATUS.youtube.connected ? ' and YouTube (' + (STATUS.youtube.channel || 'your channel') + ')' : ''}.`;
+  updateNext();
+}
+function updateNext() {
+  let ok = true;
+  if (wStep === 1) ok = !!(chosenHost || $('hostIn').value.trim());
+  if (wStep === 2) ok = tested || !!(STATUS && STATUS.setup.nvr_ready && $('hostShow').value === STATUS.setup.nvr_host);
+  $('wNext').disabled = !ok;
+}
+$('wBack').addEventListener('click', () => showStep(Math.max(0, wStep - 1)));
+$('wSkip').addEventListener('click', () => showStep(5));
+$('wNext').addEventListener('click', async () => {
+  if (wStep === 1) { chosenHost = $('hostIn').value.trim() || chosenHost; tested = false; $('checks').innerHTML = ''; }
+  if (wStep === 5) { await api('api/setup/save', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({setup_done: true})}); await loadStatus(); closeWizard(); return; }
+  showStep(wStep + 1);
+});
+
+// find
+async function scan() {
+  $('devList').innerHTML = '<div class="chk"><span class="ic run"></span><div><b>Scanning your network</b><span>This takes a few seconds.</span></div></div>';
+  try {
+    const r = await api('api/setup/discover', {method:'POST'});
+    $('devList').dataset.done = '1';
+    if (!r.devices.length) { $('devList').innerHTML = `<div class="need">No Wisenet recorder found on ${esc(r.networks.join(', ') || 'your network')}. Type its address below (you'll find it in your router's device list or the recorder's network menu).</div>`; return; }
+    $('devList').innerHTML = r.devices.map((d, i) => `<div class="dev${i === 0 ? ' sel' : ''}" data-ip="${esc(d.ip)}"><div><div class="ip">${esc(d.ip)}${i === 0 && d.score > 1 ? '<span class="tag2">BEST MATCH</span>' : ''}</div><div class="k">${esc(d.kind)}</div></div><span class="r"></span></div>`).join('');
+    chosenHost = r.devices[0].ip;
+    if (STATUS.setup.nvr_host && r.devices.some(d => d.ip === STATUS.setup.nvr_host)) pickDev(STATUS.setup.nvr_host);
+    $('devList').querySelectorAll('.dev').forEach(el => el.addEventListener('click', () => pickDev(el.dataset.ip)));
+  } catch (e) { $('devList').innerHTML = `<div class="err">Scan failed: ${esc(e.message)}. Type the address below.</div>`; }
+  updateNext();
+}
+function pickDev(ip) { chosenHost = ip; $('hostIn').value = ''; $('devList').querySelectorAll('.dev').forEach(x => x.classList.toggle('sel', x.dataset.ip === ip)); updateNext(); }
+$('hostIn').addEventListener('input', () => { if ($('hostIn').value.trim()) { chosenHost = ''; $('devList').querySelectorAll('.dev').forEach(x => x.classList.remove('sel')); } updateNext(); });
+$('rescan').addEventListener('click', () => { delete $('devList').dataset.done; scan(); });
+
+// sign in + test
+const NAMES = ['Reach the recorder', 'Sign in', 'Video port', 'Cameras', 'Full-quality export'];
+function drawChecks(steps, running) {
+  $('checks').innerHTML = NAMES.map((nm, i) => {
+    const s = steps[i];
+    const last = s && i === steps.length - 1 && !s.ok && nm === 'Full-quality export';
+    const ic = s ? (s.ok ? '<span class="ic ok">✓</span>' : last ? '<span class="ic warn">!</span>' : '<span class="ic no">✕</span>')
+                 : (running && i === steps.length ? '<span class="ic run"></span>' : '<span class="ic" style="border:2px solid var(--line)"></span>');
+    return `<div class="chk">${ic}<div><b>${esc(s ? s.name : nm)}</b><span>${esc(s ? s.detail : '')}</span></div></div>`;
+  }).join('');
+}
+$('testBtn').addEventListener('click', async () => {
+  const host = $('hostShow').value.trim();
+  $('testBtn').disabled = true; tested = false; updateNext();
+  let fake = 0; const tick = setInterval(() => drawChecks([], true, fake++), 400);
+  drawChecks([], true);
+  try {
+    const r = await api('api/setup/test', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({host, username: $('userIn').value.trim(), password: $('passIn').value, http_port: $('httpIn').value})});
+    clearInterval(tick); drawChecks(r.steps, false);
+    tested = r.ok;
+    if (r.ok) { $('passIn').value = ''; await loadStatus(); }
+  } catch (e) { clearInterval(tick); $('checks').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  $('testBtn').disabled = false; updateNext();
+});
+
+// names
+async function loadNames() {
+  try {
+    const list = (await api('api/cameras')).filter(c => c.on);
+    $('nameGrid').innerHTML = list.map(c => `<div class="nc"><img loading="lazy" alt="" src="api/snapshot/${c.number}?t=${Date.now()}" onerror="this.style.visibility='hidden'">
+      <div class="nb"><div>${esc(c.name)} · ${esc(c.model || 'camera')}${c.ip ? ' · ' + esc(c.ip) : ''}</div>
+      <input type="text" data-n="${c.number}" value="${esc(c.label || '')}" placeholder="${esc(c.name)}" maxlength="40"></div></div>`).join('');
+    $('nameGrid').querySelectorAll('input').forEach(inp => inp.addEventListener('change', () =>
+      api('api/names', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({number: +inp.dataset.n, name: inp.value})}).catch(e => alert(e.message))));
+  } catch (e) { $('nameGrid').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+// youtube
+function renderYT() {
+  const y = STATUS.youtube;
+  $('ytDone').hidden = !y.connected;
+  $('ytGuide').hidden = y.connected || !!y.pending;
+  $('ytCode').hidden = !y.pending || y.connected;
+  if (y.connected) $('ytDone').innerHTML = `<div class="chk"><span class="ic ok">✓</span><div><b>Connected to ${esc(y.channel || 'your channel')}</b><span>Uploads are private. To use another Google app, paste its client below.</span></div></div>
+     <button class="link" id="ytRedo" style="padding:0;margin-top:6px">Use a different Google app…</button>`;
+  $('ytRedo')?.addEventListener('click', () => { $('ytGuide').hidden = false; $('ytDone').hidden = true; });
+  if (y.pending) { $('ytCodeTxt').textContent = y.pending.user_code; $('ytOpen').href = y.pending.verification_url || 'https://www.google.com/device'; }
+  if (STATUS.setup.youtube_client_id && !$('cidIn').value) $('cidIn').value = STATUS.setup.youtube_client_id;
+  if (STATUS.setup.has_youtube_secret) $('csecIn').placeholder = 'Saved (leave blank to keep)';
+  if (wStep === 4) { $('wNext').textContent = y.connected ? 'Next' : 'Skip for now'; }
+}
+$('ytConnect').addEventListener('click', async () => {
+  $('ytErr').textContent = ''; $('ytConnect').disabled = true;
+  try {
+    await api('api/youtube/credentials', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({client_id: $('cidIn').value, client_secret: $('csecIn').value})});
+    $('csecIn').value = ''; await loadStatus(); renderYT();
+  } catch (e) { $('ytErr').textContent = e.message; }
+  $('ytConnect').disabled = false;
+});
+$('ytCopy').addEventListener('click', () => navigator.clipboard?.writeText($('ytCodeTxt').textContent).then(() => { $('ytCopy').textContent = 'Copied ✓'; setTimeout(() => $('ytCopy').textContent = 'Copy code', 1500); }));
+setInterval(async () => { if ($('wiz').classList.contains('open') && wStep === 4 && STATUS && STATUS.youtube.pending) { await loadStatus().catch(() => {}); renderYT(); } }, 3000);
+
+// ---------- start: last 5 minutes, ending now ----------
+let started = false;
+function startMain() {
+  if (started) return; started = true;
+  const now = ukParts();
+  let st = Math.floor((now.secs - lenSecs) / 60) * 60;
+  $('day').value = now.day;
+  if (st < 0) { $('day').value = dayShift(now.day, -1); st += 86400; }
+  $('start').value = fmt(st);
+  if (localStorage.getItem('nvrc.upload') === '0') $('upload').checked = false;
+  syncEnd(); whenChanged();
+  loadCameras(); loadJobs().catch(() => {});
+  setInterval(() => loadJobs().catch(() => {}), 3000);
+}
+(async function init() {
+  try { await loadStatus(); } catch (e) { document.body.insertAdjacentHTML('afterbegin', `<div class="card err" style="margin:16px">Can’t reach the add-on: ${esc(e.message)}</div>`); return; }
+  TZNAME = STATUS.timezone || 'UTC';
+  $('ver').textContent = STATUS.version ? 'v' + STATUS.version : '';
+  setInterval(() => loadStatus().catch(() => {}), 8000);
+  const su = STATUS.setup;
+  if (!su.nvr_ready) openWizard(0);
+  else { startMain(); if (!su.setup_done) openWizard(3); }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+configuration:
+  keep_days:
+    name: Keep clips for (days)
+    description: Saved clips in /share/nvr_clips are deleted after this many days. 0 keeps them forever.
+  max_duration_minutes:
+    name: Longest clip (minutes)
+    description: Requests longer than this are refused.
+  youtube_upload:
+    name: Allow YouTube uploads
+    description: Turn off to only ever save clips in Home Assistant.
+  youtube_privacy:
+    name: YouTube privacy
+    description: Google only allows private uploads from apps it hasn't reviewed, so leave this on private unless your Google app has been audited.
+  youtube_playlist_id:
+    name: YouTube playlist ID
+    description: Optional. Every upload is added to this playlist.
+  notify_service:
+    name: Phone notification
+    description: Optional, e.g. notify.mobile_app_my_phone. You always get a Home Assistant notification as well.
+  timezone:
+    name: Time zone
+    description: Leave empty to use Home Assistant's time zone.
+  nvr_host:
+    name: Recorder address (optional)
+    description: Normally set from the panel's setup screens.
+  nvr_username:
+    name: Recorder username (optional)
+    description: Normally set from the panel's setup screens.
+  nvr_password:
+    name: Recorder password (optional)
+    description: Normally set from the panel's setup screens.
+  camera_aliases:
+    name: Extra camera names (optional)
+    description: e.g. "drive=2". Names set in the panel work too.
