@@ -156,6 +156,12 @@
   /* Clips */
   .job { display:grid; grid-template-columns:132px 1fr auto; gap:3px 14px; padding:14px 0; border-top:1px solid var(--line); align-items:start; }
   .job:first-child { border-top:0; }
+  .joinbar { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:12px; margin-bottom:12px; }
+  .joinbar input { width:100%; margin-bottom:10px; }
+  .joinbar .actions { position:static; margin:0; padding:0; border:0; background:none; }
+  .job .pick { grid-column:2 / -1; display:none; align-items:center; gap:8px; font-size:13px; cursor:pointer; }
+  .job .pick input { width:18px; height:18px; accent-color:var(--accent); }
+  .joining .job .pick { display:flex; }
   .job .th { grid-row:1 / span 6; width:132px; aspect-ratio:16/9; border-radius:6px; background:var(--panel2) center/cover no-repeat; border:1px solid var(--line); display:grid; place-items:center; color:var(--dim); cursor:pointer; position:relative; overflow:hidden; }
   .job .th.noimg { cursor:default; }
   .job .th .pl { width:30px; height:30px; border-radius:50%; background:#000a; display:grid; place-items:center; }
@@ -184,6 +190,7 @@
     .job { grid-template-columns:96px 1fr auto; gap:4px 10px; }
     .job .th { width:96px; grid-row:1 / span 2; }
     .job .meta, .job .noteIn, .job .msg, .job .warn, .job .prog, .job .links { grid-column:1 / -1; }
+    .job .pick { grid-column:1 / -1; }
     .job .noteIn { margin-left:-9px; width:calc(100% + 9px); }
   }
   .job video { grid-column:1/-1; width:100%; border-radius:8px; background:#000; margin-top:6px; max-height:70vh; }
@@ -288,7 +295,13 @@
   </section>
 
   <section class="card">
-    <h2>Clips</h2>
+    <h2>Clips <span class="grow"></span><button class="link" id="joinStart" title="Make one video out of several clips">Join clips</button></h2>
+    <div id="joinBar" class="joinbar" hidden>
+      <div class="note" style="margin:0 0 8px">Tick the clips to join. They're put in time order, with the camera and time shown under the picture. The clips themselves aren't changed.</div>
+      <input type="text" id="joinTitle" maxlength="80" placeholder="Title at the start (optional)" aria-label="Title at the start">
+      <div class="err" id="joinErr"></div>
+      <div class="actions"><button class="btn ghost" id="joinCancel">Cancel</button><button class="btn" id="joinGo" disabled>Make video</button></div>
+    </div>
     <div id="jobs"><div class="empty">No clips yet.</div></div>
   </section>
 
@@ -700,7 +713,7 @@ const ICON = {
   hd:  '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9v6M7 12h4M11 9v6M14 9v6h2a3 3 0 0 0 0-6z"/></svg>',
 };
 const PLAY = '<span class="pl"><svg viewBox="0 0 10 12"><path d="M0 0l10 6-10 6z"/></svg></span>';
-const STATE = { queued:'Waiting', downloading:'Downloading', uploading:'Uploading', done:'Ready', check:'Saved – check it', failed:"Didn't work" };
+const STATE = { queued:'Waiting', downloading:'Downloading', joining:'Joining', uploading:'Uploading', done:'Ready', check:'Saved – check it', failed:"Didn't work" };
 function clipLen(j) {
   const s = (new Date(j.end) - new Date(j.start)) / 1000;
   return isFinite(s) && s > 0 ? lenLabel(Math.round(s)) : '';
@@ -715,38 +728,62 @@ async function saveNote(id, note) {
   try { await api(`api/jobs/${id}/note`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({note})}); }
   catch (e) { /* keep what they typed; it'll try again on the next change */ }
 }
+// Joining several clips into one video
+const joinSel = new Set();
+function drawJoin() {
+  $('joinGo').disabled = joinSel.size < 2;
+  $('joinGo').textContent = joinSel.size < 2 ? 'Make video' : `Join ${joinSel.size} clips`;
+}
+function joinMode(on) {
+  joinSel.clear(); $('joinErr').textContent = ''; $('joinTitle').value = '';
+  $('jobs').querySelectorAll('[data-pick]').forEach(x => { x.checked = false; });
+  $('jobs').classList.toggle('joining', on); $('joinBar').hidden = !on; $('joinStart').hidden = on; drawJoin();
+}
+$('joinStart').addEventListener('click', () => joinMode(true));
+$('joinCancel').addEventListener('click', () => joinMode(false));
+$('joinGo').addEventListener('click', async () => {
+  $('joinGo').disabled = true; $('joinErr').textContent = '';
+  try {
+    await api('api/join', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({jobs:[...joinSel], title:$('joinTitle').value})});
+    joinMode(false); loadJobs();
+  } catch (e) { $('joinErr').textContent = e.message; drawJoin(); }
+});
 async function loadJobs() {
   const js = await api('api/jobs');
   const box = $('jobs');
   if (!js.length) { box.innerHTML = '<div class="empty">No clips yet. Pick a camera and a time above, then press Get clips.</div>'; return; }
   box.querySelector('.empty')?.remove();
   js.forEach((j, i) => {
-    const sig = JSON.stringify(j);
+    const canSend = !!(STATUS && STATUS.upload_enabled && STATUS.youtube.connected) && !j.video_url && ['done', 'check'].includes(j.state);
+    const joinable = j.file_name && j.kind !== 'join' && ['done', 'check'].includes(j.state);
+    const sig = JSON.stringify(j) + canSend;
     let el = $('job-' + j.id);
     if (el && (seen[j.id] === sig || el.contains(document.activeElement))) {
       if (el && box.children[i] !== el) box.insertBefore(el, box.children[i] || null);
       return;
     }
     seen[j.id] = sig;
-    const active = ['queued', 'downloading', 'uploading'].includes(j.state);
-    const playable = j.file_name && j.state !== 'queued' && j.state !== 'downloading';
+    const active = ['queued', 'downloading', 'joining', 'uploading'].includes(j.state);
+    const playable = j.file_name && !['queued', 'downloading', 'joining'].includes(j.state);
     const [name, ...rest] = String(j.label || '').split(' · ');
     const when = rest.join(' · ');
     const thumb = j.thumb ? `style="background-image:url('api/file/${encodeURIComponent(j.thumb)}')"` : '';
     const html = `
       <div class="th ${playable ? '' : 'noimg'}" ${thumb} ${playable ? 'data-open title="Play"' : ''}>${playable ? PLAY : (active ? '<span class="spin"></span>' : ICON.cam)}</div>
-      <div class="ttl">${esc(name)}</div><span class="st ${esc(j.state)}">${esc(STATE[j.state] || j.state)}</span>
+      <div class="ttl">${esc(j.heading || name)}</div><span class="st ${esc(j.state)}">${esc(STATE[j.state] || j.state)}</span>
       <div class="meta">
-        ${when ? `<span>${ICON.len}${esc(when)}${clipLen(j) ? ' · ' + esc(clipLen(j)) : ''}</span>` : ''}
+        ${when ? `<span>${ICON.len}${esc(when)}${j.kind !== 'join' && clipLen(j) ? ' · ' + esc(clipLen(j)) : ''}</span>` : ''}
         ${j.spec ? `<span>${ICON.hd}${esc(j.spec)}</span>` : ''}
         ${j.video_url ? `<span>${ICON.yt}On YouTube</span>` : ''}
       </div>
       ${active ? `<div class="prog"><i style="width:${j.progress}%"></i></div>` : ''}
       ${j.message && !/^Saved( · .*)?$/.test(j.message) ? `<div class="msg">${esc(j.message)}</div>` : ''}
       ${j.warning ? `<div class="warn">${esc(j.warning)}</div>` : ''}
+      ${joinable ? `<label class="pick"><input type="checkbox" data-pick ${joinSel.has(j.id) ? 'checked' : ''}>Join this one</label>` : ''}
       <input class="noteIn" type="text" maxlength="300" placeholder="Add a note, e.g. red van, parcel taken" value="${esc(j.note || '')}">
       <div class="links">
         ${playable ? `<button data-play>▶ Play</button><a href="api/file/${encodeURIComponent(j.file_name)}" download>Download</a>` : ''}
+        ${canSend ? '<button data-send>Send to YouTube</button>' : ''}
         ${j.video_url ? `<a href="${esc(j.video_url)}" target="_blank" rel="noopener">YouTube ↗</a>` : ''}
       </div>`;
     if (!el) { el = document.createElement('div'); el.className = 'job'; el.id = 'job-' + j.id; }
@@ -754,9 +791,15 @@ async function loadJobs() {
     const ref = box.children[i];
     if (ref !== el) box.insertBefore(el, ref || null);
     el.querySelectorAll('[data-play], [data-open]').forEach(b => b.addEventListener('click', () => openClip(j)));
+    el.querySelector('[data-pick]')?.addEventListener('change', e => { e.target.checked ? joinSel.add(j.id) : joinSel.delete(j.id); drawJoin(); });
+    el.querySelector('[data-send]')?.addEventListener('click', async e => {
+      e.target.disabled = true;
+      try { await api(`api/jobs/${j.id}/upload`, {method:'POST'}); loadJobs(); }
+      catch (err) { e.target.disabled = false; e.target.insertAdjacentHTML('afterend', `<span class="err">${esc(err.message)}</span>`); }
+    });
     const n = el.querySelector('.noteIn');
     let last = n.value;
-    const commit = () => { if (n.value !== last) { last = n.value; j.note = n.value; seen[j.id] = JSON.stringify(j); saveNote(j.id, n.value); } };
+    const commit = () => { if (n.value !== last) { last = n.value; j.note = n.value; seen[j.id] = JSON.stringify(j) + canSend; saveNote(j.id, n.value); } };
     n.addEventListener('blur', commit);
     n.addEventListener('keydown', e => { if (e.key === 'Enter') { commit(); n.blur(); } });
   });

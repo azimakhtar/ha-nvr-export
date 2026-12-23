@@ -35,9 +35,10 @@ Once you've found something on your cameras, getting a proper copy off a Wisenet
 
 ## What it does
 
-- Saves the original recording as an MP4, at full resolution and frame rate. Nothing is re-compressed.
+- Saves the original recording as an MP4, at full resolution and frame rate. Nothing is re-compressed (only a joined video is, and your originals stay as they are).
 - Shows you the recorded picture at the time you picked, so you can check it's the right camera and moment before downloading.
 - Downloads several cameras at once, for when someone walks from the drive camera to the front door camera.
+- Joins clips from several cameras into one video, in order, with the camera and time shown below the picture.
 - Uploads clips to your YouTube channel automatically as private videos, if you set that up.
 
 <details>

@@ -1,5 +1,5 @@
 name: NVR Export
-version: "1.1.5"
+version: "1.2.0"
 slug: nvr_export
 description: Full-quality footage from your Wisenet NVR. Pick cameras and a time; get the original recording (every frame, not re-encoded) saved in Home Assistant, and optionally on your YouTube channel.
 url: https://github.com/azimakhtar/ha-nvr-export

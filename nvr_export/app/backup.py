@@ -240,6 +240,10 @@ def fetch(host, port, user, password, channel, start, end, out_mp4, hevc, progre
                 return
             started = True
             data = b"".join(START + n for n in cur)
+            if not hevc and (cur[0][0] & 0x1F) != 9:
+                # Mark where each H.264 picture begins. When a camera saves only key frames (quiet
+                # scenes), they all carry the same number and get merged into a single picture.
+                data = START + b"\x09\xf0" + data
             es.write(data)
             vbytes += len(data)
             frames += 1

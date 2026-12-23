@@ -24,6 +24,29 @@ Reopen the setup any time with the ⚙ button in the panel.
 Each clip starts 3 seconds early and ends 2 seconds late, so nothing at the edges is missed.
 Clips are saved to **Media → nvr_clips** (`/share/nvr_clips`).
 
+## Joining clips into one video
+
+When someone passes several cameras, you can turn the clips into one video:
+
+1. Press **Join clips** above the list and tick the clips. They're put in time order.
+2. Press **Join**. It takes a few minutes, depending on the length and your machine.
+3. Play it. If YouTube is connected, **Send to YouTube** uploads it. Nothing uploads by itself.
+
+The camera and a running clock are shown in a strip below the picture, so nothing in the footage is covered.
+A short card marks any jump in time. Cameras record in different sizes and formats, so a joined video has to
+be re-encoded. Your original clips aren't changed: keep them if you need evidence.
+
+Other tools on your Home Assistant can ask for one too, with cameras and times in the order you want them:
+
+```
+POST http://<your slug>-nvr-export:8099/api/join
+{"title": "Optional", "clips": [
+  {"camera": "1", "start": "2026-01-31 18:05:10", "end": "2026-01-31 18:05:30"},
+  {"camera": "Driveway", "start": "2026-01-31 18:05:28", "end": "2026-01-31 18:05:50", "text": "Optional caption"}]}
+```
+
+`GET /api/jobs` shows its progress. The limit is 30 clips and 10 minutes.
+
 ## YouTube
 
 You need your own (free) Google Cloud app. The panel guides you with direct links:

@@ -3,6 +3,9 @@
 POST /api/clip  {"camera": "2" | "CAM 02" | alias, "start": "18:05" | "yesterday 18:05" | ...,
                  "duration": "5m", "end": optional, "title": optional, "upload": true}
   -> queues a job: download from the NVR -> save to /share/nvr_clips -> upload to YouTube
+POST /api/join  {"clips": [{"camera": "1", "start": "...", "end": "...", "text": optional}, ...], "title": optional}
+                or {"jobs": [ids of saved clips]}  -> one captioned video, joined in order (join.py)
+POST /api/jobs/<id>/upload  (send a saved clip or joined video to YouTube)
 GET  /api/jobs, /api/cameras, /api/status
 POST /api/youtube/connect
 GET  /api/preview?camera=2&start=...  (one still frame from the recording)
@@ -12,6 +15,7 @@ GET  /api/setup, POST /api/setup/discover|test|save, POST /api/youtube/credentia
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 import subprocess
@@ -25,6 +29,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 import setup as cfg
+from join import JoinError, join, range_text
 from nvr import NVR, NVRError, probe
 from timeparse import TimeError, parse_duration, parse_end, parse_start
 from youtube import YouTube, YouTubeError
@@ -75,6 +80,8 @@ def need_nvr():
 
 
 queue: Queue = Queue()
+join_queue: Queue = Queue()  # joining is slow, so it never holds up ordinary clips
+nvr_lock = threading.Lock()  # one download at a time
 jobs: dict = {}
 jobs_lock = threading.Lock()
 _cams_cache = {"at": 0, "cams": []}
@@ -216,6 +223,8 @@ def friendly_error(e):
         return "YouTube's daily upload limit has been reached. The clip is saved here; try the upload tomorrow."
     if "youtube" in low or "google" in low or "invalid_grant" in low:
         return "YouTube didn't accept the upload. Reconnect YouTube from the button at the top, then try again."
+    if isinstance(e, JoinError) and not low.startswith("ffmpeg"):
+        return t
     if "future" in low or "at least 1 second" in low or "limited to" in low:
         return t
     return "Something went wrong getting this clip. Try again, and if it keeps happening, restart the add-on."
@@ -284,8 +293,7 @@ def new_jobs(body):
     return {"jobs": made, "label": " + ".join(j["label"] for j in made)}
 
 
-def new_job(body, cam=None):
-    cam = cam or resolve_camera(body.get("camera"))
+def clip_times(body):
     start = parse_start(body.get("start"), TZ)
     if body.get("end"):
         end = parse_end(body["end"], start, TZ)
@@ -298,6 +306,12 @@ def new_job(body, cam=None):
         raise ValueError(f"Clips are limited to {opt.get('max_duration_minutes', 60)} minutes (max_duration_minutes)")
     if end > datetime.now(ZoneInfo(TZ)):
         raise ValueError("That clip runs into the future: pick an earlier time or a shorter duration")
+    return start, end
+
+
+def new_job(body, cam=None):
+    cam = cam or resolve_camera(body.get("camera"))
+    start, end = clip_times(body)
     upload = body.get("upload", opt.get("youtube_upload", True))
     upload = (str(upload).lower() not in ("false", "0", "no", "off") and bool(opt.get("youtube_upload", True))
               and yt.connected)
@@ -311,6 +325,49 @@ def new_job(body, cam=None):
         jobs[job["id"]] = job
     save_jobs()
     queue.put(job["id"])
+    return job
+
+
+MAX_JOIN_CLIPS, MAX_JOIN_SECONDS = 30, 600
+
+
+def new_join(body):
+    """One video made of several clips: either saved clips by job id (put in time order), or
+    cameras and times, kept in the order given."""
+    parts = []
+    if body.get("jobs"):
+        for jid in dict.fromkeys(body["jobs"]):
+            with jobs_lock:
+                j = dict(jobs.get(jid) or {})
+            if not j.get("file_name") or j.get("kind") == "join" or j.get("state") not in ("done", "check"):
+                raise ValueError("Pick clips that have finished downloading")
+            parts.append({"camera": j["camera"], "channel": j["channel"], "start": j["start"], "end": j["end"],
+                          "file_name": j["file_name"], "first": j["info"].get("first_frame_utc"), "text": ""})
+        parts.sort(key=lambda c: datetime.fromisoformat(c["start"]))
+    else:
+        for c in body.get("clips") or []:
+            cam = resolve_camera(c.get("camera"))
+            start, end = clip_times(c)
+            parts.append({"camera": cam["name"], "channel": cam["channel"], "start": start.isoformat(),
+                          "end": end.isoformat(), "text": " ".join(str(c.get("text") or "").split())[:60]})
+    if not parts:
+        raise ValueError("Pick the clips to join")
+    if len(parts) > MAX_JOIN_CLIPS:
+        raise ValueError(f"A joined video is limited to {MAX_JOIN_CLIPS} clips")
+    times = [(datetime.fromisoformat(c["start"]), datetime.fromisoformat(c["end"])) for c in parts]
+    if sum((b - a).total_seconds() for a, b in times) > MAX_JOIN_SECONDS:
+        raise ValueError(f"A joined video is limited to {MAX_JOIN_SECONDS // 60} minutes of footage")
+    start, end = min(a for a, _ in times), max(b for _, b in times)
+    label = f"Joined video · {when_text(start, end)}"
+    title = " ".join(str(body.get("title") or "").split())[:80]
+    job = {"id": uuid.uuid4().hex[:8], "created": time.time(), "kind": "join", "camera": "", "parts": parts,
+           "start": start.isoformat(), "end": end.isoformat(), "label": label, "heading": title,
+           "title": title or f"CCTV {label}", "upload": False, "state": "queued", "progress": 0,
+           "message": "Waiting", "file": "", "video_url": "", "info": {}}
+    with jobs_lock:
+        jobs[job["id"]] = job
+    save_jobs()
+    join_queue.put(job["id"])
     return job
 
 
@@ -356,8 +413,9 @@ def run_job(job):
     # (a clip has to begin on a key frame, and those come every ~2 s).
     pad_start = start - timedelta(seconds=PAD_BEFORE)
     pad_end = min(end + timedelta(seconds=PAD_AFTER), datetime.now(ZoneInfo(TZ)))
-    stats = need_nvr().download(job["channel"], pad_start, pad_end, path, codec=cam.get("codec", ""),
-                         progress=lambda p: update(job, progress=round(p * (50 if job["upload"] else 100))))
+    with nvr_lock:
+        stats = need_nvr().download(job["channel"], pad_start, pad_end, path, codec=cam.get("codec", ""),
+                             progress=lambda p: update(job, progress=round(p * (50 if job["upload"] else 100))))
     info = {**probe(path), **stats}
     size_mb = os.path.getsize(path) / 1e6
     thumb = make_thumb(path, min(PAD_BEFORE + 1, max(0, info.get("duration", 0) - 0.5)))
@@ -377,32 +435,125 @@ def run_job(job):
         notify(f"Clip ready: {job['label']}", "Saved on Home Assistant. Play or download it from NVR Export.",
                key=job["id"])
         return
-    update(job, state="uploading", message="Uploading to YouTube")
-    desc = (f"Camera: {job['camera']} (NVR channel {job['channel'] + 1})\n"
-            f"From: {start:%A %d %B %Y %H:%M:%S} ({TZ})\nTo:   {end:%H:%M:%S}\n"
+    upload_job(job)
+
+
+def description(job):
+    start, end = datetime.fromisoformat(job["start"]), datetime.fromisoformat(job["end"])
+    times = f"From: {start:%A %d %B %Y %H:%M:%S} ({TZ})\nTo:   {end:%H:%M:%S}\n"
+    if job.get("kind") == "join":
+        return (f"{times}{len(job['parts'])} recordings joined in order. Captions and title cards were added, "
+                "and the video was re-encoded to join them.")
+    info = job["info"]
+    return (f"Camera: {job['camera']} (NVR channel {job['channel'] + 1})\n{times}"
             f"(includes {PAD_BEFORE}s before and {PAD_AFTER}s after, so nothing at the edges is missed)\n"
             f"Original NVR recording, {info['width']}x{info['height']} {info['codec']} "
             f"{info['fps']} fps, not re-encoded.")
-    vid = yt.upload(path, job["title"], desc, opt.get("youtube_privacy", "private"),
-                    opt.get("youtube_playlist_id", ""),
+
+
+def upload_job(job):
+    """Sends a saved clip or joined video to YouTube."""
+    update(job, state="uploading", progress=50, message="Uploading to YouTube")
+    vid = yt.upload(os.path.join(CLIPS, job["file_name"]), job["title"], description(job),
+                    opt.get("youtube_privacy", "private"), opt.get("youtube_playlist_id", ""),
                     progress=lambda p: update(job, progress=50 + round(p * 50)))
     url = f"https://youtu.be/{vid}"
     update(job, state="done", progress=100, video_url=url,
            message="Saved and uploaded to YouTube. YouTube can take a few minutes to show it in full quality.")
-    notify(f"Clip ready: {job['label']}", f"Saved on Home Assistant and uploaded to YouTube as a private video: {url}",
-           key=job["id"])
+    notify(f"Clip ready: {job['label']}", f"Saved on Home Assistant and uploaded to YouTube as a "
+           f"{opt.get('youtube_privacy', 'private')} video: {url}", key=job["id"])
 
 
-def worker():
+def request_upload(job):
+    if not yt.connected:
+        raise ValueError("Connect YouTube first")
+    if job.get("video_url"):
+        raise ValueError("That's already on YouTube")
+    if not job.get("file_name") or job["state"] not in ("done", "check"):
+        raise ValueError("That clip isn't ready yet")
+    if not os.path.isfile(os.path.join(CLIPS, job["file_name"])):
+        raise ValueError("This clip has been tidied away, so it can't be uploaded")
+    update(job, state="uploading", progress=50, message="Waiting to upload", send=True)
+    (join_queue if job.get("kind") == "join" else queue).put(job["id"])
+    return job
+
+
+def run_join(job):
+    """Fetches each part into a temporary folder and joins them. Saved clips are only ever read."""
+    if shutil.disk_usage(CLIPS).free < 3e9:
+        raise JoinError("There isn't enough free space on Home Assistant to join a video")
+    tmp = os.path.join(CLIPS, f".join-{job['id']}")
+    os.makedirs(tmp)
+    parts, warn, ready = job["parts"], [], []
+    try:
+        for i, p in enumerate(parts):
+            start, end = datetime.fromisoformat(p["start"]), datetime.fromisoformat(p["end"])
+            cam = next((c for c in cameras() if c["channel"] == p["channel"]), {})
+            name = load_names().get(str(p["channel"] + 1)) or p["camera"]
+            update(job, state="downloading", progress=round(40 * i / len(parts)),
+                   message=f"Getting clip {i + 1} of {len(parts)}")
+            saved = os.path.join(CLIPS, p["file_name"]) if p.get("file_name") and p.get("first") else ""
+            if saved and os.path.isfile(saved):
+                path, first = saved, p["first"]
+                length = probe(path)["duration"]
+            else:
+                path = os.path.join(tmp, f"clip{i}.mp4")
+                try:
+                    with nvr_lock:
+                        stats = need_nvr().download(
+                            p["channel"], start - timedelta(seconds=PAD_BEFORE),
+                            min(end + timedelta(seconds=PAD_AFTER), datetime.now(ZoneInfo(TZ))), path,
+                            codec=cam.get("codec", ""))
+                except NVRError as e:
+                    log.warning("Join %s: %s %s: %s", job["id"], name, p["start"], e)
+                    warn.append(f"{name} at {start:%H:%M:%S} is missing. {friendly_error(e)}")
+                    continue
+                info = {**probe(path), **stats}
+                first = info["first_frame_utc"] or (start - timedelta(seconds=PAD_BEFORE)).isoformat()
+                length = info["duration"]
+                ok, w = quality_check(info, cam, (end - start).total_seconds())
+                if not ok:
+                    warn.append(f"{name} at {start:%H:%M:%S}: {w}")
+            offset = max(0.0, (start - datetime.fromisoformat(first)).total_seconds())
+            start = max(start, datetime.fromisoformat(first).astimezone(start.tzinfo))  # keeps the clock right
+            end = min(end, start + timedelta(seconds=length - offset))
+            if (end - start).total_seconds() < 0.5:
+                warn.append(f"{name} at {start:%H:%M:%S} is missing. The NVR kept nothing for that moment.")
+                continue
+            ready.append({"path": path, "offset": offset, "start": start, "end": end, "camera": name,
+                          "text": p.get("text", "")})
+        if not ready:
+            raise JoinError("There's no recording on the NVR for any of those clips.")
+        update(job, state="joining", progress=40, message="Joining the clips into one video")
+        a = datetime.fromisoformat(job["start"])
+        fname = f"Joined_{a:%Y-%m-%d_%H%M%S}_{job['id']}.mp4"
+        path = os.path.join(CLIPS, fname)
+        join(ready, path, tmp, title=job.get("heading", ""), progress=lambda p: update(job, progress=40 + round(p * 58)))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    info = probe(path)
+    size_mb = os.path.getsize(path) / 1e6
+    spec = f"{info['width']}×{info['height']} · {info['duration']:.0f} seconds · {size_mb:.0f} MB"
+    update(job, state="check" if warn else "done", progress=100, file=f"/share/nvr_clips/{fname}", file_name=fname,
+           thumb=make_thumb(path, 5), info={**info, "size_mb": round(size_mb, 1)}, spec=spec, warning=" ".join(warn),
+           message=f"Saved · {spec}")
+    notify(f"Video ready: {range_text(ready)}", "Your clips are joined into one video. Play or download it from NVR Export."
+           + (f" {' '.join(warn)}" if warn else ""), key=job["id"])
+
+
+def worker(source, run):
     while True:
-        jid = queue.get()
+        jid = source.get()
         job = jobs.get(jid)
         if not job:
             continue
         try:
-            run_job(job)
+            if job.pop("send", False):
+                upload_job(job)
+            else:
+                run(job)
         except Exception as e:  # noqa: BLE001
-            if not isinstance(e, (NVRError, YouTubeError, TimeError, ValueError)):
+            if not isinstance(e, (NVRError, YouTubeError, TimeError, JoinError, ValueError)):
                 log.error("Job %s crashed:\n%s", jid, traceback.format_exc())
             else:
                 log.warning("Job %s failed: %s", jid, e)
@@ -411,7 +562,7 @@ def worker():
                 update(job, state="check", message=f"Saved on Home Assistant, but not on YouTube. {msg}")
             else:
                 update(job, state="failed", message=msg)
-            notify(f"Couldn't get clip: {job['label']}", msg, key=job["id"])
+            notify(f"Couldn't {'make' if job.get('kind') == 'join' else 'get'} {'video' if job.get('kind') == 'join' else 'clip'}: {job['label']}", msg, key=job["id"])
         try:
             cleanup()
         except Exception as e:  # noqa: BLE001
@@ -532,6 +683,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p == "/api/clip":
                 return self._send(200, new_jobs(self._body()))
+            if p == "/api/join":
+                return self._send(200, new_join(self._body()))
+            if p.startswith("/api/jobs/") and p.endswith("/upload"):
+                with jobs_lock:
+                    job = jobs.get(p.split("/")[3])
+                if not job:
+                    return self._send(404, {"error": "That clip isn't in the list any more"})
+                return self._send(200, request_upload(job))
             if p == "/api/names":
                 b = self._body()
                 save_name(b.get("number"), b.get("name"))
@@ -604,7 +763,7 @@ def main():
     try:
         with open(JOBS_FILE) as f:
             for j in json.load(f):
-                if j["state"] in ("queued", "downloading", "uploading"):
+                if j["state"] in ("queued", "downloading", "joining", "uploading"):
                     j.update(state="failed", message="This was stopped when the add-on restarted. Ask for it again.")
                 jobs[j["id"]] = j
     except (OSError, ValueError):
@@ -618,7 +777,12 @@ def main():
             log.error("Can't reach the recorder yet: %s", e)
     else:
         log.info("Not set up yet: open NVR Export in the sidebar")
-    threading.Thread(target=worker, daemon=True).start()
+    if os.path.isdir(CLIPS):
+        for name in os.listdir(CLIPS):  # left behind if a join was cut off by a restart
+            if name.startswith(".join-"):
+                shutil.rmtree(os.path.join(CLIPS, name), ignore_errors=True)
+    threading.Thread(target=worker, args=(queue, run_job), daemon=True).start()
+    threading.Thread(target=worker, args=(join_queue, run_join), daemon=True).start()
     log.info("Listening on :8099, time zone %s, YouTube %s", TZ, "connected" if yt.connected else "not connected")
     global VERSION, PANEL_URL
     VERSION = cfg.addon_version()
