@@ -22,6 +22,21 @@ https://github.com/azimakhtar/ha-nvr-export
 
 ---
 
+## What's new
+
+### 1.2.0: one video from all your cameras
+
+Someone walks past three cameras? You no longer have to watch three separate clips. Tick them, press **Join**, and get one video that follows what happened from start to finish.
+
+<p align="center"><img src="docs/join.svg" alt="Clips from the driveway, front door and garden cameras become one video in time order, with a card saying about 4½ minutes later where time jumps" width="100%"></p>
+
+- **In time order**, with the camera name and a running clock below the picture.
+- **Clear about gaps:** a short card marks each jump in time.
+- **Shareable:** play it, download it, or press **Send to YouTube** if you've connected your channel.
+- **Your original clips stay untouched.**
+
+NVR Export is in active development. See the [changelog](nvr_export/CHANGELOG.md) for every version, and [open an issue](https://github.com/azimakhtar/ha-nvr-export/issues) to suggest a feature.
+
 ## Why NVR Export
 
 Once you've found something on your cameras, getting a proper copy off a Wisenet / Samsung NVR can be a pain:

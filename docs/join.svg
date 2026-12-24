@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 330" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" role="img" aria-label="Three clips from three cameras become one video in time order, with a card marking the gap">
+<rect width="960" height="330" rx="16" fill="#f3f5f8"/>
+<text x="40" y="42" font-size="16" font-weight="600" fill="#1b2430">Clips from different cameras</text>
+<g>
+ <g id="a"><rect x="40" y="60" width="270" height="100" rx="10" fill="#2f6fde"/><path d="M95 138l45-46h60l75 46z" fill="#ffffff" opacity=".25"/><circle cx="150" cy="92" r="8" fill="#fff"/><path d="M139 126v-14a11 11 0 0 1 22 0v14z" fill="#fff"/></g>
+ <g><rect x="345" y="60" width="270" height="100" rx="10" fill="#1f8a70"/><path d="M400 138V84h54v54z" fill="#fff" opacity=".25"/><circle cx="500" cy="92" r="8" fill="#fff"/><path d="M489 126v-14a11 11 0 0 1 22 0v14z" fill="#fff"/></g>
+ <g><rect x="650" y="60" width="270" height="100" rx="10" fill="#8a5bd1"/><path d="M690 138h200v-30l-100-26-100 26z" fill="#fff" opacity=".25"/><circle cx="850" cy="92" r="8" fill="#fff"/><path d="M839 126v-14a11 11 0 0 1 22 0v14z" fill="#fff"/></g>
+</g>
+<g font-size="14" fill="#fff" font-weight="600"><text x="54" y="152">Driveway · 18:05:10</text><text x="359" y="152">Front door · 18:05:31</text><text x="664" y="152">Garden · 18:10:02</text></g>
+<path d="M480 172v26m-9-9l9 9 9-9" stroke="#5b6675" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="222" font-size="16" font-weight="600" fill="#1b2430">One video, in time order</text>
+<rect x="40" y="236" width="880" height="62" rx="10" fill="#101418"/>
+<rect x="46" y="242" width="250" height="50" rx="6" fill="#2f6fde"/><rect x="300" y="242" width="230" height="50" rx="6" fill="#1f8a70"/><rect x="534" y="242" width="150" height="50" rx="6" fill="#262d36"/><rect x="688" y="242" width="226" height="50" rx="6" fill="#8a5bd1"/>
+<g font-size="14" fill="#fff" text-anchor="middle" font-weight="600"><text x="171" y="272">Driveway</text><text x="415" y="272">Front door</text><text x="801" y="272">Garden</text></g>
+<g font-size="12.5" fill="#dfe5ec" text-anchor="middle"><text x="609" y="264">About 4½</text><text x="609" y="280">minutes later</text></g>
+</svg>
