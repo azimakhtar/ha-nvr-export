@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.1 (25 December 2026)
+
+### Fixed
+
+- **Missing pictures in clips from high-quality cameras.** Some recorders leave out a full picture now and then while sending
+  footage, even though it's saved on their disk. The clip then smeared for up to half a second. NVR Export now checks every
+  clip for missing pictures, asks the recorder for them again and puts the originals back in place, with no loss of quality.
+- If a picture can't be recovered, the clip says so. Clips that need repairing take longer to download.
+
 ## 1.2.0 (23 December 2026)
 
 ### New: one video from all your cameras

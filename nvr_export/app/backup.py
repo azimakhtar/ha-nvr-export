@@ -11,6 +11,10 @@ instead asks for:
 and gets every recorded frame, faster than real time. This module does the
 same, takes the video out of RTP untouched (H.264 or H.265 NAL units, no
 re-encoding), and writes an MP4 with each frame at its recorded time.
+
+Some recorders leave out a big key frame now and then while sending, although it is on
+the disk: the same seconds asked for from another start time come back whole. So every
+download is checked for holes, and the missing pictures are fetched again and put back.
 """
 import hashlib
 import logging
@@ -188,22 +192,142 @@ def _sdp_parameter_sets(sdp, hevc):
     return out
 
 
-def fetch(host, port, user, password, channel, start, end, out_mp4, hevc, progress=None, work_dir=None):
-    """Download start..end of `channel` to out_mp4. Returns stats about the clip."""
+class _Bits:
+    def __init__(self, b):
+        b = b.replace(b"\0\0\3", b"\0\0")
+        self.v, self.n, self.i = int.from_bytes(b, "big"), len(b) * 8, 0
+
+    def u(self, k):
+        self.i += k
+        return (self.v >> max(0, self.n - self.i)) & ((1 << k) - 1)
+
+    def ue(self):
+        z = 0
+        while self.u(1) == 0:
+            z += 1
+            if z > 32:
+                raise ValueError("not an exp-Golomb number")
+        return (1 << z) - 1 + (self.u(z) if z else 0)
+
+
+class _Numbering:
+    """Pictures carry a running number. feed() says whether one is missing just before this picture."""
+
+    def __init__(self, hevc):
+        self.hevc, self.size, self.want, self.step = hevc, None, None, None
+        self.extra, self.out_flag = 0, 0  # H.265 picture parameter set
+
+    def feed(self, nals):
+        try:
+            return self._h265(nals) if self.hevc else self._h264(nals)
+        except ValueError:
+            self.want = None
+            return False
+
+    def _h265(self, nals):
+        for n in nals:
+            t = (n[0] >> 1) & 0x3F
+            if t == 33:
+                b = _Bits(n[2:200])
+                b.u(4)
+                layers = b.u(3)
+                b.u(1 + 96)
+                if layers:  # several layers: not something these cameras send
+                    self.size = None
+                    continue
+                b.ue()
+                if b.ue() == 3:
+                    b.u(1)
+                b.ue()
+                b.ue()
+                if b.u(1):
+                    for _ in range(4):
+                        b.ue()
+                b.ue()
+                b.ue()
+                self.size = b.ue() + 4
+            elif t == 34:
+                b = _Bits(n[2:40])
+                b.ue()
+                b.ue()
+                b.u(1)
+                self.out_flag, self.extra = b.u(1), b.u(3)
+            elif t <= 21 and self.size:
+                b = _Bits(n[2:40])
+                if not b.u(1):  # a later slice of the same picture
+                    continue
+                if t >= 16:
+                    b.u(1)
+                b.ue()
+                b.u(self.extra)
+                b.ue()
+                b.u(self.out_flag)
+                num = 0 if t in (19, 20) else b.u(self.size)
+                if t >= 16:
+                    self.last, self.want = num, "first"
+                    return False
+                if self.want is None:
+                    self.last = num
+                    self.want = "next"
+                    return False
+                step = (num - self.last) % (1 << self.size)
+                self.last, first = num, self.want == "first"
+                self.want = "next"
+                if first and step in (1, 2):  # how far the number moves each picture
+                    self.step = min(step, self.step or step)
+                return bool(self.step) and step != self.step
+        return False
+
+    def _h264(self, nals):
+        for n in nals:
+            t, ref = n[0] & 31, (n[0] >> 5) & 3
+            if t == 7:
+                b = _Bits(n[1:600])
+                prof = b.u(8)
+                b.u(16)
+                b.ue()
+                if prof in (100, 110, 122, 244):
+                    if b.ue() == 3:
+                        self.size = None
+                        continue
+                    b.ue()
+                    b.ue()
+                    b.u(1)
+                    if b.u(1):  # scaling lists: read past them
+                        for i in range(8):
+                            last = nxt = 8
+                            for _ in range((16 if i < 6 else 64) if b.u(1) else 0):
+                                if nxt:
+                                    v = b.ue()
+                                    nxt = (last + ((v + 1) // 2 if v % 2 else -(v // 2))) % 256
+                                last = nxt or last
+                self.size = b.ue() + 4
+            elif t in (1, 5) and self.size:
+                b = _Bits(n[1:64])
+                if b.ue():  # a later slice of the same picture
+                    continue
+                b.ue()
+                b.ue()
+                num, m = b.u(self.size), 1 << self.size
+                hole = t == 1 and self.want is not None and num != self.want
+                self.want = (num + 1) % m if ref else num
+                return hole
+        return False
+
+
+def _read(host, port, user, password, channel, start, end, hevc, on_frame, progress=None):
+    """Asks the NVR for start..end once. Calls on_frame(data, key, seconds, clock, hole_before) for every picture."""
     seconds = (end - start).total_seconds()
-    work_dir = work_dir or os.path.dirname(out_mp4)
-    stem = os.path.join(work_dir, f".dl_{os.getpid()}_{int(time.time())}")
-    es_path, ts_path, mkv_path = stem + (".h265" if hevc else ".h264"), stem + ".ts.txt", stem + ".mkv"
     base = f"rtsp://{host}:{port}/BackupChannel/{channel}/media.smp"
     url = f"{base}/session={random.randint(1000000, 9999999)}&overlap=100"
     r = _RTSP(host, port, user, password)
     dep = _Depacketizer(hevc)
-    frames, keys, vbytes = 0, 0, 0
+    number = _Numbering(hevc)
+    frames = 0
     first_ts = prev_ts = None
     wrap = 0
-    first_ntp = None
-    frame_times = []  # seconds from the first frame
-    cur, cur_ts, cur_key = [], None, False
+    clock = None  # the NVR's own time for this picture
+    cur, cur_ts, cur_key, cur_clock = [], None, False, None
     video_chan = None
     try:
         _, sdp = r.request("DESCRIBE", url, "Accept: application/sdp\r\n")
@@ -225,14 +349,11 @@ def fetch(host, port, user, password, channel, start, end, out_mp4, hevc, progre
                                f"Range: clock={_clock(start)}-{_clock(end)}\r\nRate-Control: no\r\nScale: 1.0\r\n")
         log.info("Downloading CAM %02d %s-%s via BackupChannel", channel + 1, _clock(start), _clock(end))
 
-        es = open(es_path, "wb")
-        for ps in _sdp_parameter_sets(sdp, hevc):
-            es.write(START + ps)
-
+        number.feed(_sdp_parameter_sets(sdp, hevc))
         started = False
 
         def flush():
-            nonlocal frames, keys, vbytes, cur, cur_key, started
+            nonlocal frames, cur, cur_key, started
             if not cur:
                 return
             if not started and not cur_key:  # a clip must begin on a key frame to decode
@@ -244,11 +365,8 @@ def fetch(host, port, user, password, channel, start, end, out_mp4, hevc, progre
                 # Mark where each H.264 picture begins. When a camera saves only key frames (quiet
                 # scenes), they all carry the same number and get merged into a single picture.
                 data = START + b"\x09\xf0" + data
-            es.write(data)
-            vbytes += len(data)
             frames += 1
-            keys += 1 if cur_key else 0
-            frame_times.append(cur_ts)
+            on_frame(data, cur_key, cur_ts, cur_clock, number.feed(cur))
             cur, cur_key = [], False
 
         r.s.settimeout(20)
@@ -289,9 +407,9 @@ def fetch(host, port, user, password, channel, start, end, out_mp4, hevc, progre
             ts = struct.unpack(">I", pkt[4:8])[0]
             if pkt[0] & 0x10 and len(pkt) >= hl + 4:  # header extension: ONVIF replay clock
                 prof, ext_words = struct.unpack(">HH", pkt[hl:hl + 4])
-                if first_ntp is None and prof == 0xABAC and ext_words >= 2:
+                if prof == 0xABAC and ext_words >= 2:
                     sec, frac = struct.unpack(">II", pkt[hl + 4:hl + 12])
-                    first_ntp = NTP_EPOCH + timedelta(seconds=sec + frac / 2 ** 32)
+                    clock = sec + frac / 2 ** 32
                 hl += 4 + 4 * ext_words
             payload = pkt[hl:]
             if pkt[0] & 0x20 and payload:  # padding
@@ -307,6 +425,8 @@ def fetch(host, port, user, password, channel, start, end, out_mp4, hevc, progre
                 flush()
             if t > seconds + 0.5:  # past the end we asked for
                 break
+            if not cur:
+                cur_clock = clock
             cur_ts = t
             for nal in dep.nals(payload):
                 if nal:
@@ -317,15 +437,131 @@ def fetch(host, port, user, password, channel, start, end, out_mp4, hevc, progre
             if progress and seconds > 0 and frames % 30 == 0:
                 progress(min(t / seconds, 1.0))
         flush()
-        es.close()
         try:
             r.send("TEARDOWN", url, f"Session: {session}\r\n")
         except OSError:
             pass
     finally:
         r.close()
+    return _sdp_parameter_sets(sdp, hevc)
+
+
+# How far before a hole to start each new try. Which pictures the NVR leaves out depends on the start.
+TRIES = (3, 21, 9, 33, 5, 14)
+SAME = 0.008  # two reads stamp the same picture with the same clock, give or take rounding
+
+
+def _groups(holes, longest=30):
+    """Puts holes that are close together into one re-read."""
+    out = []
+    for h in sorted(holes):
+        if out and h[1] - out[-1][0][0] <= longest:
+            out[-1].append(h)
+        else:
+            out.append([h])
+    return out
+
+
+def _find_holes(index, start_clock):
+    """[(clock before, clock after)] where a picture is missing. index: (clock, seconds, offset, size, key, hole)"""
+    if not index or any(x[0] is None for x in index):
+        return []
+    holes = [(a[0], b[0]) for a, b in zip(index, index[1:]) if b[5] and b[0] > a[0]]
+    if len(holes) > max(3, len(index) / 3):  # this camera numbers its pictures some other way
+        return []
+    # A clip starts on a key frame. If the first one was left out, it starts late.
+    keys = [x[0] for x in index if x[4]]
+    usual = sorted(b - a for a, b in zip(keys, keys[1:]))
+    if usual and index[0][0] - start_clock > usual[0] * 1.1 + 0.1:
+        holes.insert(0, (start_clock, index[0][0]))
+    return holes
+
+
+def _repair(read, index, start_clock, seconds, progress=None):
+    """Fetches the missing pictures. Returns ([(clock, data, key)], holes found, holes left)."""
+    holes = _find_holes(index, start_clock)
+    found, left, budget = {}, list(holes), max(240.0, seconds * 4)  # seconds of footage we may re-read
+    for n, back in enumerate(TRIES):
+        for group in _groups(left):
+            a, b = group[0][0] - back, group[-1][1] + 1
+            if b - a > budget:
+                continue
+            budget -= b - a
+            got = []
+            try:
+                read(NTP_EPOCH + timedelta(seconds=int(a)), NTP_EPOCH + timedelta(seconds=int(b) + 1),
+                     lambda data, key, t, clock, hole: got.append((clock, data, key, hole)) if clock is not None and any(
+                         lo - SAME < clock < hi + SAME for lo, hi in group) else None)
+            except (BackupError, OSError, EOFError) as e:
+                log.warning("Re-read failed: %s", e)
+                continue
+            for lo, hi in group:
+                inside = [x for x in got if lo + SAME < x[0] < hi - SAME]
+                after = next((x for x in got if abs(x[0] - hi) <= SAME), None)
+                if lo == start_clock:  # a late start: usable only from its first key frame
+                    while inside and not inside[0][2]:
+                        inside.pop(0)
+                # whole only if this read has no hole of its own there
+                if inside and after and not after[3] and not any(x[3] for x in inside):
+                    for x in inside:
+                        found[round(x[0], 3)] = x[:3]
+                    left.remove((lo, hi))
+                elif lo == start_clock and after and not after[3] and not inside:
+                    left.remove((lo, hi))  # nothing was recorded before it
+        if progress:
+            progress(n + 1)
+        if not left:
+            break
+    return [found[k] for k in sorted(found)], len(holes), len(left)
+
+
+def fetch(host, port, user, password, channel, start, end, out_mp4, hevc, progress=None, work_dir=None):
+    """Download start..end of `channel` to out_mp4. Returns stats about the clip."""
+    seconds = (end - start).total_seconds()
+    work_dir = work_dir or os.path.dirname(out_mp4)
+    stem = os.path.join(work_dir, f".dl_{os.getpid()}_{int(time.time())}")
+    es_path, ts_path, mkv_path = stem + (".h265" if hevc else ".h264"), stem + ".ts.txt", stem + ".mkv"
+    raw_path = stem + ".raw"
+    index = []  # (clock, seconds, offset, size, key, hole before)
+
+    def read(a, b, on_frame, prog=None):
+        return _read(host, port, user, password, channel, a, b, hevc, on_frame, prog)
 
     try:
+        with open(raw_path, "wb") as raw:
+            def save(data, key, t, clock, hole):
+                index.append((clock, t, raw.tell(), len(data), key, hole))
+                raw.write(data)
+            params = read(start, end, save, (lambda p: progress(p * 0.8)) if progress else None)
+        start_clock = (start - NTP_EPOCH).total_seconds()
+        extra, holes, left = _repair(read, index, start_clock, seconds,
+                                     (lambda n: progress(min(0.99, 0.8 + 0.03 * n))) if progress else None)
+        if holes:
+            log.info("CAM %02d: the NVR left out pictures in %d places, %d put back", channel + 1, holes, holes - left)
+        # everything in time order: (seconds, clock, where the picture is, key)
+        order = [(t, c, (off, size), key) for c, t, off, size, key, _ in index]
+        if extra:
+            t0, c0 = index[0][1], index[0][0]
+            anchors = [(c, t) for c, t, *_ in index]
+            i = 0
+            for c, data, key in extra:
+                while i + 1 < len(anchors) and anchors[i + 1][0] < c:
+                    i += 1
+                ac, at = anchors[i] if anchors[i][0] < c else (c0, t0)
+                order.append((at + c - ac, c, data, key))
+            order.sort(key=lambda x: x[1])
+        frames, keys, vbytes = len(order), sum(1 for x in order if x[3]), 0
+        frame_times = [x[0] for x in order]
+        with open(raw_path, "rb") as raw, open(es_path, "wb") as es:
+            for ps in params:
+                es.write(START + ps)
+            for _, _, where, _ in order:
+                if isinstance(where, tuple):
+                    raw.seek(where[0])
+                    where = raw.read(where[1])
+                es.write(where)
+                vbytes += len(where)
+        first_clock = order[0][1] if order else None
         if frames < 2:
             raise BackupError("No footage came back for that camera/time (is it recorded on the NVR?)")
         # Exact per-frame times (milliseconds) so the MP4 plays at the recorded pace.
@@ -353,7 +589,7 @@ def fetch(host, port, user, password, channel, start, end, out_mp4, hevc, progre
             raise BackupError(f"Could not write the MP4: {ff.stderr.strip()[-300:]}")
         os.replace(tmp, out_mp4)
     finally:
-        for p in (es_path, ts_path, mkv_path):
+        for p in (raw_path, es_path, ts_path, mkv_path):
             try:
                 os.remove(p)
             except OSError:
@@ -365,4 +601,5 @@ def fetch(host, port, user, password, channel, start, end, out_mp4, hevc, progre
             "fps": round((frames - 1) / span, 1) if span > 0 else 0,
             "largest_gap": round(max(gaps), 3) if gaps else 0,
             "video_mbps": round(vbytes * 8 / span / 1e6, 1) if span > 0 else 0,
-            "first_frame_utc": first_ntp.isoformat() if first_ntp else ""}
+            "holes_found": holes, "holes_left": left,
+            "first_frame_utc": (NTP_EPOCH + timedelta(seconds=first_clock)).isoformat() if first_clock else ""}

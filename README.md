@@ -133,6 +133,13 @@ Got it working on another model? Please [let us know](https://github.com/azimakh
 ## What's new
 
 <details>
+<summary><b>1.2.1: complete clips from high-quality cameras</b> (December 2026)</summary>
+
+Some recorders leave out a picture now and then while sending footage, even though it's saved on their disk, and the clip smears for a moment. NVR Export now spots the missing pictures, asks for them again and puts the originals back. If one can't be recovered, the clip tells you.
+
+</details>
+
+<details>
 <summary><b>1.2.0: one video from all your cameras</b> (December 2026)</summary>
 
 Someone walks past three cameras? You no longer have to watch three separate clips. Tick them, press **Join**, and get one video that follows what happened from start to finish.

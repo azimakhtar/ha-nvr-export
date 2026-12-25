@@ -394,6 +394,10 @@ def quality_check(info, cam, want_seconds):
     if full and info.get("largest_gap", 0) > 1.0:
         ok = False
         warn.append(f"There's a {info['largest_gap']:g} second gap in the video.")
+    left = info.get("holes_left", 0)
+    if left:
+        warn.append(f"{left} short {'gap' if left == 1 else 'gaps'} couldn't be filled after several tries: the picture may smear "
+                    "for a moment there.")
     if not full:
         warn.append("This camera only saves about 1 picture a second when nothing is moving "
                     "(a setting on the NVR), so quiet parts look jumpy.")
